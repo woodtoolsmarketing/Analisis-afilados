@@ -36,6 +36,7 @@ import numpy as np
 
 from . import tipografia
 from .conceptos import Concepto
+from .criticas import Critica
 from .ordenes import Orden, Resumen, sanear_numero
 # Se importan los trazos de la pantalla principal --no se copian-- para que el panel y la
 # pantalla del taller sean el mismo programa a la vista: mismos colores, mismas esquinas.
@@ -175,6 +176,12 @@ class EstadoPanel:
     minimo_fotos: int = 0
     # La foto que se va a archivar, si se llego aca con una foto en la mano.
     pendiente: Optional[np.ndarray] = None
+    # LA CRITICA QUE SE ESTA HACIENDO, si se entro por CRITICAR y no por CONCEPTOS. Es la
+    # misma lista de conceptos --la pregunta es la misma, "en que concepto va esta foto"--
+    # pero la pantalla tiene que decir OTRA cosa: que el programa dijo tal, de que diente
+    # habla y que ese renglon de la orden va a quedar corregido. Sin esto el operario
+    # elegiria un concepto sin ver contra que veredicto esta eligiendo.
+    critica: Optional[Critica] = None
     # Modo fotos: las rutas del concepto elegido y en que pagina se esta.
     fotos: list[Path] = field(default_factory=list)
     pagina: int = 0
@@ -356,11 +363,27 @@ def _fila_de_botones(
 def _dibujar_lista(lienzo, estado: EstadoPanel, botones: dict, etiquetas: list) -> list:
     alto = lienzo.shape[0]
     lineas: list = []
-    _cabecera(
-        "CONCEPTOS",
-        estado.resumen or "cada foto que guardes se suma a la memoria al instante",
-        lineas,
-    )
+    critica = estado.critica
+    if critica is not None:
+        # LA MISMA LISTA, OTRA PREGUNTA. Entrando por CRITICAR lo que se elige no es
+        # "donde guardo esta foto" sino "que era en realidad", y la cabecera tiene que
+        # decir contra que veredicto se esta eligiendo: el que lo lea despues en el
+        # cuaderno de criticas va a creer que el operario vio ese cartel, asi que el
+        # operario tiene que haberlo visto. Se acorta con '..' si no entra, porque un
+        # concepto largo mas un porcentaje se pasaban del lienzo y lo que quedaba a la
+        # vista podia ser otro veredicto.
+        _cabecera(
+            "CRITICAR EL VEREDICTO",
+            _acortar(f"el programa decia:   {critica.en_pantalla_decia()}",
+                     ANCHO_LIENZO - 2 * _MARGEN - 12, 19),
+            lineas,
+        )
+    else:
+        _cabecera(
+            "CONCEPTOS",
+            estado.resumen or "cada foto que guardes se suma a la memoria al instante",
+            lineas,
+        )
 
     # A la derecha, la foto que se va a archivar: el operario tiene que ver QUE esta
     # mandando a donde, no solo el nombre de la carpeta.
@@ -376,7 +399,10 @@ def _dibujar_lista(lienzo, estado: EstadoPanel, botones: dict, etiquetas: list) 
                x_vista:x_vista + ancho_vista] = _encajar(
             estado.pendiente, ancho_vista, alto_vista
         )
-        lineas.append(("ESTA FOTO VA A IR A:", (x_vista + 6, _ALTO_CABECERA + alto_vista + 12),
+        titulo_vista = (
+            "ESTA FOTO ES DE:" if critica is not None else "ESTA FOTO VA A IR A:"
+        )
+        lineas.append((titulo_vista, (x_vista + 6, _ALTO_CABECERA + alto_vista + 12),
                        _TEXTO_TENUE, 17, True))
         elegido = estado.concepto_elegido
         if elegido is not None:
@@ -388,6 +414,35 @@ def _dibujar_lista(lienzo, estado: EstadoPanel, botones: dict, etiquetas: list) 
                 tamano -= 2
             lineas.append((nombre, (x_vista + 6, _ALTO_CABECERA + alto_vista + 36),
                            _VERDE_OK, tamano, True))
+        if critica is not None:
+            # QUE VA A PASAR CON LA ORDEN, dicho antes de apretar y no despues. Son dos
+            # cosas distintas y el operario tiene que saber cual de las dos esta haciendo:
+            # con el diente del renglon a la vista, la critica CAMBIA ese renglon del papel
+            # que contesta un reclamo; sin diente, la critica solo le ensena al programa y
+            # el informe queda como estaba. Prometer lo primero cuando pasa lo segundo
+            # dejaria al taller creyendo que corrigio un informe que sigue diciendo lo de
+            # antes.
+            de_que_diente = critica.de_que_diente(con_orden=False)
+            if de_que_diente:
+                lineas.append(("Y CORRIGE EL RENGLON DEL",
+                               (x_vista + 6, _ALTO_CABECERA + alto_vista + 74),
+                               _TEXTO_TENUE, 16, True))
+                lineas.append((_acortar(de_que_diente, ancho_vista - 12, 19, True),
+                               (x_vista + 6, _ALTO_CABECERA + alto_vista + 96),
+                               _AMBAR, 19, True))
+                if critica.orden:
+                    # El numero de orden en su propio renglon y no pegado al diente: junto
+                    # no entra en esta columna y se cortaba justo en el numero.
+                    lineas.append((_acortar(f"orden {critica.orden}", ancho_vista - 12, 16),
+                                   (x_vista + 6, _ALTO_CABECERA + alto_vista + 122),
+                                   _TEXTO_TENUE, 16, False))
+            else:
+                lineas.append(("no cambia ningun renglon",
+                               (x_vista + 6, _ALTO_CABECERA + alto_vista + 74),
+                               _TEXTO_TENUE, 16, False))
+                lineas.append(("de la orden",
+                               (x_vista + 6, _ALTO_CABECERA + alto_vista + 94),
+                               _TEXTO_TENUE, 16, False))
 
     y = _ALTO_CABECERA
     tope = alto - _ALTO_BOTONES - _MARGEN - 30
@@ -437,7 +492,16 @@ def _dibujar_lista(lienzo, estado: EstadoPanel, botones: dict, etiquetas: list) 
         # nombre de 24 letras se montaba encima del texto de los aciertos.
         ancho_nombre, _ = tipografia.medir(concepto.nombre, 24, negrita=True)
         x_aciertos = max(_MARGEN + 68 + 300, _MARGEN + 68 + ancho_nombre + 20)
-        lineas.append((_texto_aciertos(estado, concepto),
+        # Y SE CORTA DONDE TERMINA LA FILA. Con una foto en la mano la lista se angosta para
+        # dejarle lugar a la vista previa, y este renglon seguia de largo POR DEBAJO de la
+        # tarjeta de la foto. Medido con los conceptos del taller y el panel como lo abre
+        # run_live: la fila termina en x=904, la tarjeta de la foto arranca en x=919, y
+        # "2 fotos  -  le falta 1 foto mas para que la memoria pueda decidir con el"
+        # --el renglon mas largo que escribe _texto_aciertos-- llegaba a x=948, o sea 29 px
+        # adentro de la foto. Cortado con '..' se lee que esta cortado; pisando la foto se
+        # lee mal lo uno y lo otro.
+        lineas.append((_acortar(_texto_aciertos(estado, concepto),
+                                _MARGEN + ancho_lista - x_aciertos - 12, 18),
                        (x_aciertos, y + 13), _TEXTO_TENUE, 18, False))
         botones[f"elegir:{indice}"] = (_MARGEN, y, _MARGEN + ancho_lista, y + _ALTO_FILA - 8)
         y += _ALTO_FILA
@@ -460,7 +524,12 @@ def _dibujar_lista(lienzo, estado: EstadoPanel, botones: dict, etiquetas: list) 
     # trabajando. Ahora las dos se entran desde la pantalla del taller. Medido con
     # tipografia.medir: la fila de botones media 1249 px de los 1280 --31 px de hueco, no
     # entraba uno mas-- y sin "ORDEN DE AFILADO" queda en 1001 px.
-    teclas = ("teclas:   1-9 elegir   ENTER guardar aca   n nuevo   d bueno/malo   "
+    # LA TECLA SE NOMBRA POR LO QUE HACE EN ESTA PANTALLA. Es la misma --ENTER-- pero
+    # entrando por CRITICAR no guarda una foto en una carpeta: anota que el programa se
+    # equivoco y corrige el renglon del diente. "ENTER guardar aca" ahi seria nombrar la
+    # mitad de lo que pasa al apretarla.
+    que_hace_enter = "ENTER es esto" if critica is not None else "ENTER guardar aca"
+    teclas = (f"teclas:   1-9 elegir   {que_hace_enter}   n nuevo   d bueno/malo   "
               "v ver fotos   b borrar   ESC volver")
     if hay_mas:
         teclas += f"   |   {estado.elegido + 1} de {len(estado.conceptos)}, w y s para moverse"
@@ -468,7 +537,14 @@ def _dibujar_lista(lienzo, estado: EstadoPanel, botones: dict, etiquetas: list) 
 
     definiciones = []
     if estado.pendiente is not None and estado.conceptos:
-        definiciones.append(("guardar_aqui", "GUARDAR ACA", _VERDE_OK))
+        if critica is not None:
+            # EN AMBAR Y CON OTRO TEXTO, para que no se confunda con el GUARDAR ACA de
+            # siempre: son dos botones en el mismo lugar de la pantalla y uno de los dos
+            # cambia el informe de la orden. El ambar es el color con el que esta pantalla
+            # avisa las cosas.
+            definiciones.append(("guardar_aqui", "ES ESTO", _AMBAR))
+        else:
+            definiciones.append(("guardar_aqui", "GUARDAR ACA", _VERDE_OK))
     definiciones += [
         ("nuevo", "NUEVO CONCEPTO", _AZUL),
         ("fotos", "VER FOTOS", _SUPERFICIE),

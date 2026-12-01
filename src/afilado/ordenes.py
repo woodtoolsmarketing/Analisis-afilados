@@ -340,6 +340,19 @@ class Sierra:
                 return diente
         return None
 
+    def ultimo_anotado(self) -> Optional[Diente]:
+        """El ultimo diente que quedo anotado. None si no hay ninguno.
+
+        Es el diente del que habla la pantalla cuando el operario critica un veredicto: el
+        que se acaba de anotar. Se busca de atras para adelante y no "el anterior a
+        proximo()", porque con un hueco en el medio --una orden que llega a medio revisar
+        de la app de afilados-- esos dos no son el mismo diente.
+        """
+        for diente in reversed(self.revisados):
+            if diente.anotado:
+                return diente
+        return None
+
 
 @dataclass
 class Orden:
@@ -614,6 +627,62 @@ class Orden:
         diente.instante = _ahora()
         return diente
 
+    def corregir(
+        self,
+        numero: int,
+        estado: Optional[str] = None,
+        aprobado: Optional[bool] = None,
+        origen: str = "",
+        foto: str = "",
+    ) -> Optional[Diente]:
+        """Cambia el veredicto de UN diente YA ANOTADO de la sierra actual, sin avanzar.
+
+        Es lo que hace una critica: el operario dice que lo que el programa anoto de ese
+        diente esta mal. Devuelve el diente, o None si ese numero no se puede corregir.
+
+        POR QUE NO SIRVE anotar() PARA ESTO, que es todo el motivo de que exista esta
+        funcion: anotar() escribe el PROXIMO diente sin anotar y pasa al siguiente. Con el
+        diente 9 ya anotado por la captura automatica, criticar su veredicto por ese camino
+        dejaba el 9 como estaba y escribia el 10 --un diente que nadie miro-- con el estado
+        que el operario dijo del 9. Eso es inventar un diente, que en este taller es peor
+        que perderlo: el 10 entra al informe que contesta un reclamo como revisado.
+
+        NO SE TOCA NI EL INSTANTE NI LA PRUEBA. El instante es cuando se miro el diente y
+        sigue siendo ese; la prueba es la foto que respalda lo que se vio y es la misma. Lo
+        que cambia es en que quedo y por que, y el por que --`origen`-- es donde queda
+        escrito lo que el programa decia antes: el informe lo imprime debajo del renglon,
+        asi que el papel de un reclamo muestra las dos cosas.
+
+        EL PARECIDO SE BORRA, no se conserva. Ese porcentaje era cuanto se parecia al
+        concepto ANTERIOR, y el informe dice que la columna es cuanto se parecio al estado
+        que figura al lado. Dejarlo seria poner un numero que nadie midio sobre el estado
+        nuevo, que es el error que ya se arreglo en el camino de archivar a mano.
+
+        UN DIENTE SALTEADO NO SE CORRIGE: nunca tuvo veredicto --el operario lo paso de
+        largo a proposito y el motivo esta escrito-- asi que no hay nada que contradecir, y
+        pisarlo perderia el motivo del salteo.
+        """
+        sierra = self.sierra()
+        if sierra is None:
+            return None
+        try:
+            buscado = int(numero)
+        except (TypeError, ValueError):
+            return None
+        diente = next((d for d in sierra.revisados if d.numero == buscado), None)
+        if diente is None or not diente.anotado or diente.salteado:
+            return None
+        diente.estado = estado
+        diente.aprobado = aprobado
+        diente.parecido = None
+        diente.origen = str(origen)
+        if foto:
+            # La foto de la critica es la que entro a la coleccion por esta correccion. Si
+            # la critica no pudo guardar foto, se deja la que hubiera: borrarla no agrega
+            # nada y puede ser la unica que quedo de ese diente.
+            diente.foto = str(foto)
+        return diente
+
     def saltear(self, motivo: str = "salteado") -> Optional[Diente]:
         """Pasa de largo un diente, dejando dicho por que, y sigue con el siguiente.
 
@@ -816,6 +885,11 @@ class Orden:
             "de otros dientes iguales, o del operario, que lo archivo el mismo. Cuando el",
             "operario decidio y el programa opinaba otra cosa, ahi tambien se dice que",
             "opinaba.",
+            "Y hay un tercer caso: un renglon que el programa escribio y el operario",
+            "CORRIGIO despues. Ahi debajo dice 'lo corrigio el operario' y entre parentesis",
+            "lo que el programa decia, con su porcentaje. El estado que vale es el de la",
+            "columna; el parecido queda vacio, porque ese porcentaje era de lo que el",
+            "programa decia y nadie midio cuanto se parecia al estado nuevo.",
             "La columna 'parecido' dice CUANTO se parecio al estado que se le puso: un 60%",
             "es una decision al filo y un 95% no. Donde dice 'sin decidir', el programa no",
             "se animo a opinar y lo dice en vez de inventar un veredicto. Y donde el",

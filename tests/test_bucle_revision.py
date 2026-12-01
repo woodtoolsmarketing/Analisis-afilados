@@ -68,6 +68,33 @@ class _CamaraFalsa:
         self.cerrada = True
 
 
+class _OtroDiente(_CamaraFalsa):
+    """La sierra AVANZA un diente de verdad entre una tecla y la otra.
+
+    LA CAMARA DE SIEMPRE NO ALCANZA PARA ESO, y es la unica razon de que esta exista.
+    _CamaraFalsa cambia la foto en cada lectura, pero MEDIDO con la firma de
+    automatico.huella(), dos cuadros seguidos de _diente(n%7) distan 0.0207-0.0250: menos
+    que los 0.04 de "es la misma foto" y mucho menos que los 0.07 con los que el programa
+    decide que sigue siendo EL MISMO DIENTE. _diente(0) contra _diente(6) da 0.1231, que es
+    lo que hace falta para que pasen como dos dientes.
+
+    Y 0.1231 NO ES UN NUMERO INVENTADO PARA QUE LA PRUEBA PASE: es lo que se mueve una
+    sierra de verdad. Medido sobre las fotos del taller (copiadas del deposito de pruebas de
+    las ordenes 123 y 1234, que son dientes archivados uno tras otro): los 12 pares
+    consecutivos distan de 0.1048 a 0.8929, y el mas parecido --0.1048-- ya esta por encima
+    del corte. Y de los 105 pares de las 15 fotos de la coleccion, el mas parecido da 0.1384
+    y NINGUNO cae por debajo de 0.07.
+
+    Por eso toda prueba que guarde dos dientes seguidos usa esta camara: con la otra, el
+    programa tiene razon en no escribir el segundo renglon --seria el mismo diente-- y lo
+    que falla es la camara, no el bucle.
+    """
+
+    def leer(self):
+        self.leidos += 1
+        return _diente(0) if self.leidos < 2 else _diente(6)
+
+
 @pytest.fixture
 def taller(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Un taller de mentira: todas las rutas relativas caen adentro de tmp_path."""
@@ -81,6 +108,12 @@ def taller(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cv2, "imshow", lambda *a, **k: None)
     monkeypatch.setattr(cv2, "resizeWindow", lambda *a, **k: None)
     monkeypatch.setattr(cv2, "destroyAllWindows", lambda: None)
+    # Y LA VENTANA DE MENTIRA TIENE QUE CONTESTAR QUE ESTA ABIERTA. El bucle pregunta por
+    # ella en cada vuelta --es asi como se entera de que apretaron la cruz de arriba, mira
+    # run_live._ventana_viva()-- y sin esto el cv2 de verdad contesta por una ventana que
+    # nunca existio: 51 pruebas de este archivo salian con el bucle cerrado en el primer
+    # cuadro, sin haber dibujado una sola pantalla.
+    monkeypatch.setattr(cv2, "getWindowProperty", lambda *a, **k: 1.0)
     return tmp_path
 
 
@@ -257,6 +290,12 @@ def test_archivar_un_diente_lo_anota_en_la_orden(taller: Path, monkeypatch) -> N
     ordenes = Ordenes(str(taller / "data" / "ordenes"))
     ordenes.abrir(Orden.nueva("1234", 1, 4, nota_pedido="NP-1", cliente="Taller"))
 
+    # DOS DIENTES DE VERDAD, no dos cuadros de la misma pieza quieta: con la camara de
+    # siempre el segundo renglon NO se escribe, y con razon --para el programa es el mismo
+    # diente, que ya tiene renglon-- porque sus cuadros distan 0.0207-0.0250 y el corte
+    # esta en 0.07. Mira _OtroDiente, que tiene la medicion de cuanto se mueve una sierra.
+    monkeypatch.setattr(run_live, "Camara", _OtroDiente)
+
     _correr([_ESPACIO, ord("a"), ord(" "), ord("a"), ord("q")], monkeypatch)
 
     guardada = _ordenes(taller).abierta
@@ -273,6 +312,12 @@ def test_el_informe_sale_con_lo_que_se_archivo(taller: Path, monkeypatch) -> Non
 
     ordenes = Ordenes(str(taller / "data" / "ordenes"))
     ordenes.abrir(Orden.nueva("1234", 1, 3))
+
+    # DOS DIENTES DE VERDAD, no dos cuadros de la misma pieza quieta: con la camara de
+    # siempre el segundo renglon NO se escribe, y con razon --para el programa es el mismo
+    # diente, que ya tiene renglon-- porque sus cuadros distan 0.0207-0.0250 y el corte
+    # esta en 0.07. Mira _OtroDiente, que tiene la medicion de cuanto se mueve una sierra.
+    monkeypatch.setattr(run_live, "Camara", _OtroDiente)
 
     # Se archiva un diente bueno y uno malo, y despues se pide el informe desde el panel.
     # La 'o' abre el HISTORIAL y el ENTER entra a la orden en curso --que es la fila que
@@ -404,6 +449,43 @@ def test_con_dos_dientes_la_orden_anota_de_a_uno(taller: Path, monkeypatch) -> N
     assert guardada.sierras[0].revisados[1].estado == "rechazada"
 
 
+@pytest.mark.parametrize("teclas, revisados", [
+    ([ord("1"), ord("g"), ord("2"), ord("g")], 2),
+    ([ord("1")] + [ord("g")] * 5, 1),
+])
+def test_con_dos_dientes_la_g_anota_de_a_uno_y_no_repite(
+    taller: Path, monkeypatch, teclas, revisados
+) -> None:
+    """Lo mismo que la prueba de arriba pero anotando a mano: dos dientes en UNA foto son
+    dos dientes, y el mismo apretado cinco veces es uno.
+
+    LAS DOS SALIDAS FACILES ESTAN MEDIDAS Y LAS DOS ESTAN MAL. Preguntando solo "esta foto
+    es la del ultimo diente anotado" --que es como estaba-- la 'g' en el recuadro de la
+    derecha despues del de la izquierda no anotaba nada: 1 revisado en vez de 2, un diente
+    que el operario miro y el informe no cuenta. Y haciendo esa pregunta solo cuando hay UN
+    diente a la vista --lo barato-- cinco 'g' sobre el MISMO recuadro dejaban 5 renglones,
+    los 5 en el mismo segundo: cuatro dientes inventados, que en este taller es peor que
+    perder uno. Por eso el programa anota tambien CUAL recuadro quedo anotado y pregunta
+    por ese; mira renglones_de_esta_foto en run_live.
+    """
+    from afilado.ordenes import Orden, Ordenes
+
+    class _Dos(_CamaraFalsa):
+        def leer(self):
+            self.leidos += 1
+            return _dos_dientes()
+
+    monkeypatch.setattr(run_live, "Camara", _Dos)
+    Ordenes(str(taller / "data" / "ordenes")).abrir(Orden.nueva("1234", 1, 6))
+
+    _correr([_ESPACIO] + teclas + [ord("q")], monkeypatch, recuadros=True)
+
+    guardada = _ordenes(taller).abierta
+    assert guardada.total_revisados == revisados
+    # Y NINGUN RENGLON SE ARCHIVO: la 'g' anota y no toca el dataset.
+    assert _fotos(taller, "aprobada") == []
+
+
 def test_con_un_diente_todo_sigue_como_antes(taller: Path, monkeypatch) -> None:
     _correr([_ESPACIO, ord("a"), ord("q")], monkeypatch)
 
@@ -416,7 +498,8 @@ def test_con_un_diente_todo_sigue_como_antes(taller: Path, monkeypatch) -> None:
 
 
 def _correr_automatico(
-    taller: Path, monkeypatch, camara, teclas, dientes: int = 6, nitidez: float = 1.0
+    taller: Path, monkeypatch, camara, teclas, dientes: int = 6, nitidez: float = 1.0,
+    modo: str = "simple",
 ):
     """Arranca una orden, pone esa camara y deja correr el bucle."""
     from afilado.ordenes import Orden, Ordenes
@@ -435,7 +518,7 @@ def _correr_automatico(
 
     monkeypatch.setattr(cv2, "waitKey", _waitKey)
     cfg = config_mod.AppConfig(clases=["aprobada", "rechazada"], clases_defecto=["rechazada"])
-    cfg.interfaz.modo = "simple"
+    cfg.interfaz.modo = modo
     cfg.interfaz.evaluar_en_vivo = True
     cfg.interfaz.nitidez_minima = nitidez
     cfg.interfaz.segundos_entre_fotos = 0.05      # para no esperar cinco segundos reales
@@ -506,22 +589,6 @@ def test_el_cartel_y_el_recuadro_dicen_lo_mismo(taller: Path, monkeypatch) -> No
     del_cartel, de_los_dientes = estados[-1]
     assert len(de_los_dientes) == 1
     assert del_cartel == pytest.approx(de_los_dientes[0])
-
-
-class _OtroDiente(_CamaraFalsa):
-    """La sierra avanza un diente DE VERDAD entre una tecla y la otra.
-
-    _CamaraFalsa cambia la foto en cada lectura, pero MEDIDO con la firma de
-    automatico.huella(), dos cuadros seguidos de _diente(n%7) distan 0.0207-0.0250: menos
-    que los 0.04 de "es la misma foto", asi que para el programa siguen siendo el mismo
-    diente. Dos dientes consecutivos de verdad del taller distan 0.1048 como minimo, y
-    _diente(0) contra _diente(6) da 0.1231, que es lo que hace falta para que el freno de
-    la 'g' los deje pasar como dos dientes.
-    """
-
-    def leer(self):
-        self.leidos += 1
-        return _diente(0) if self.leidos < 2 else _diente(6)
 
 
 def test_la_tecla_g_anota_el_diente_sin_archivar_la_foto(taller: Path, monkeypatch) -> None:
@@ -644,6 +711,113 @@ def test_anotar_a_mano_no_deja_el_diente_contado_dos_veces(
 
     assert orden.total_revisados == 1
     assert "el operario" in orden.sierras[0].revisados[0].origen
+
+
+@pytest.mark.parametrize("antes, tecla, concepto, origen", [
+    ([255] * 400, ord("r"), "rechazada", "anotado solo"),
+    ([ord("g")], ord("a"), "aprobada", "lo anoto el operario"),
+])
+def test_guardar_sobre_un_diente_ya_anotado_deja_la_foto_y_no_gasta_un_diente(
+    taller: Path, monkeypatch, antes, tecla, concepto, origen
+) -> None:
+    """El camino contrario al de arriba, que es el que faltaba: el diente YA tiene renglon
+    --lo anoto la captura automatica sola, o el operario con la 'g'-- y DESPUES se aprieta
+    GUARDAR sobre la MISMA foto.
+
+    orden.anotar() escribe el PROXIMO diente sin anotar, asi que por ahi se colaba un
+    diente de mas con el estado que el operario dijo del anterior. MEDIDO en este mismo
+    arnes, sierra de 6 dientes y la pieza quieta, corriendo las dos tandas contra una copia
+    del codigo sin la guarda: 2 revisados en los dos casos --el renglon bueno y un segundo
+    "lo archivo el operario"-- y en el primero las dos fotos de prueba distaban 0.0014 con
+    la firma de automatico.huella(), o sea LA MISMA FOTO (el corte de "es otro diente"
+    esta en 0.07). Con la guarda: 1 revisado en los dos. Ese diente de mas se iba al
+    informe que contesta un reclamo contado como revisado, y nadie lo habia mirado.
+    """
+    orden = _correr_automatico(taller, monkeypatch, _Quieta, antes + [tecla, ord("q")])
+
+    assert orden.total_revisados == 1
+    # EL RENGLON QUEDA COMO ESTABA: la tecla de guardar no anota, y tampoco reescribe el
+    # veredicto. Eso lo hace CRITICAR, que corrige el renglon en vez de agregar uno.
+    assert origen in orden.sierras[0].revisados[0].origen
+    # Y LA FOTO SI ENTRO AL DATASET. Archivar es ensenarle a la memoria, que no tiene nada
+    # que ver con el conteo de la orden, y tiene que seguir andando siempre: lo unico que
+    # se saca es el renglon.
+    assert len(_fotos(taller, concepto)) == 1
+
+
+def test_el_cartel_dice_que_la_foto_entro_y_que_el_renglon_no_cambio(
+    taller: Path, monkeypatch
+) -> None:
+    """Lo que el operario tiene que poder leer EN EL MOMENTO. Acaba de decir "mala" sobre
+    un diente cuyo renglon dice otra cosa: si el programa se lo calla, el informe queda
+    contradiciendo al taller y eso se descubre el dia del reclamo. El cartel dice las dos
+    cosas --que la foto se guardo igual y que el renglon no cambio-- y nombra el boton que
+    SI lo corrige.
+
+    MEDIDO con tipografia.medir en cuerpo 22 negrita contra los 1244 px que entran: la
+    cabeza sola 535 px y las dos partes juntas 1006 px, asi que el cartel entra entero.
+    """
+    from afilado import tipografia
+
+    carteles: list[str] = []
+    original = run_live.revision.componer_simple
+
+    def espiar(vivo, referencia, cfg, estado, alto=None):
+        if estado.mensaje:
+            carteles.append(estado.mensaje)
+        return original(vivo, referencia, cfg, estado, alto)
+
+    monkeypatch.setattr(run_live.revision, "componer_simple", espiar)
+
+    _correr_automatico(
+        taller, monkeypatch, _Quieta, [255] * 400 + [ord("r"), ord("q")]
+    )
+
+    avisos = [texto for texto in carteles if "YA SE ANOTO" in texto]
+    assert avisos, f"no salio el aviso del diente ya anotado: {carteles}"
+    assert "la foto se guardo igual" in avisos[0]
+    # El renglon decia otra cosa que lo que el operario acaba de archivar, asi que el
+    # cartel tiene que nombrar el camino que lo corrige.
+    assert "CRITICAR" in avisos[0]
+    # Y EL CARTEL ENTRA EN LA PANTALLA, medido con la misma regla con que se dibuja: va
+    # centrado, y lo que no entra se corta por los dos lados y no se lee nada.
+    ancho, _ = tipografia.medir(
+        avisos[0], run_live.revision._CUERPO_CARTEL, negrita=True
+    )
+    assert ancho <= run_live.revision._TOPE_CARTEL, avisos[0]
+
+
+def test_con_la_sierra_completa_el_cartel_manda_a_la_orden(
+    taller: Path, monkeypatch
+) -> None:
+    """Cuando no queda diente que anotar, lo que el operario tiene que hacer es ir a la
+    orden --el boton grande ya cambio a VOLVER A LA ORDEN-- y no discutir un veredicto.
+
+    MEDIDO: sobre una sierra de UN diente ya anotado, la 'r' sobre la misma foto contestaba
+    "ESTA SIERRA YA ESTA COMPLETA - apriete VOLVER A LA ORDEN" antes de que existiera la
+    guarda del diente ya anotado, y con la guarda ese cartel se perdia --salia el del diente
+    repetido-- aunque lo que importaba era lo otro. Entra: 667 px la cabeza y 921 px las dos
+    partes, contra los 1244 que caben en cuerpo 22 negrita.
+    """
+    carteles: list[str] = []
+    original = run_live.revision.componer_simple
+
+    def espiar(vivo, referencia, cfg, estado, alto=None):
+        if estado.mensaje and estado.mensaje not in carteles:
+            carteles.append(estado.mensaje)
+        return original(vivo, referencia, cfg, estado, alto)
+
+    monkeypatch.setattr(run_live.revision, "componer_simple", espiar)
+
+    _correr_automatico(
+        taller, monkeypatch, _Quieta, [255] * 400 + [ord("r"), ord("q")], dientes=1
+    )
+
+    avisos = [texto for texto in carteles if "ESTA SIERRA YA ESTA COMPLETA" in texto]
+    assert avisos, f"no salio el cartel de la sierra completa: {carteles}"
+    # Y SE DICE IGUAL QUE LA FOTO ENTRO: es lo que el operario acaba de pedir.
+    assert "la foto se guardo igual" in avisos[0]
+    assert len(_fotos(taller, "rechazada")) == 1
 
 
 def test_con_la_imagen_congelada_la_g_no_gasta_un_diente_por_pulsacion(
@@ -927,6 +1101,12 @@ def test_al_archivar_queda_escrito_lo_que_mostraba_la_pantalla(
     from afilado.ordenes import Orden, Ordenes
 
     Ordenes(str(taller / "data" / "ordenes")).abrir(Orden.nueva("1234", 1, 4))
+
+    # DOS DIENTES DE VERDAD, no dos cuadros de la misma pieza quieta: con la camara de
+    # siempre el segundo renglon NO se escribe, y con razon --para el programa es el mismo
+    # diente, que ya tiene renglon-- porque sus cuadros distan 0.0207-0.0250 y el corte
+    # esta en 0.07. Mira _OtroDiente, que tiene la medicion de cuanto se mueve una sierra.
+    monkeypatch.setattr(run_live, "Camara", _OtroDiente)
 
     # La primera 'a' deja una foto en la memoria; para la segunda ya hay con que comparar.
     _correr([_ESPACIO, ord("a"), ord(" "), ord("a"), ord("q")], monkeypatch)
@@ -1236,57 +1416,101 @@ def test_con_la_barra_libre_no_se_nombra_una_tecla_de_un_boton_que_esta(
     # o el freno de la foto repetida las junta en un solo diente y la sierra no se completa.
     (_OtroDiente, [ord("g"), ord("g")]),
 ])
-def test_el_cartel_de_la_sierra_completa_nombra_las_teclas_que_pasan_de_sierra(
+def test_al_completar_la_sierra_el_programa_frena_y_deja_la_orden_en_el_papel(
     taller: Path, monkeypatch, camara, hasta_completarla
 ) -> None:
-    """Los dos caminos por los que se completa una sierra a mano dan este cartel, y los dos
-    lo decian mal. Se prueban los dos: son dos pedazos de codigo distintos y el dia que
-    alguien arregle uno, el otro sigue mintiendo.
+    """Los dos caminos por los que se completa una sierra a mano tienen que frenar igual.
+    Se prueban los dos: son dos pedazos de codigo distintos y el dia que alguien arregle
+    uno, el otro sigue andando mal.
 
-    QUE SE ROMPIA: el cartel decia "pase a la siguiente con 'o'", y la 'o' NO pasa de
-    sierra: abre el historial. El operario con la sierra 2 en la mano apretaba 'o', le
-    aparecia una lista de ordenes que no habia pedido, y la sierra siguiente se le anotaba
-    entera encima de la sierra 1 --todos los dientes en la misma columna del informe--
-    hasta que alguien se diera cuenta.
+    QUE PEDIA EL TALLER: "una vez que analiza todos los dientes tiene que frenar y guardar
+    la informacion de la orden, hace un boton para poder volver a la orden".
 
-    Aca se lee el cartel y DESPUES se aprietan las teclas que nombra, con el bucle de
-    verdad: si el cartel dijera otra cosa, o si esas teclas hicieran otra cosa, falla. Y se
-    prueban las dos mitades --la 'o' sola y las tres juntas-- porque la primera es la que
-    hace que el cartel viejo fuera mentira y la segunda la que hace que el nuevo sea
-    cierto; de a una no alcanza ninguna.
+    LAS TRES COSAS QUE SE COMPRUEBAN ACA, que antes no pasaba ninguna:
+
+    1. FRENA. Lo que mas costaba: el programa seguia mirando y confirmando dientes que ya
+       no tenian donde anotarse. Medido replicando el camino con una sierra de 3 dientes y
+       6 fotos reales del taller, 3 se perdieron y el .json se reescribio al vacio 3 veces.
+
+    2. LA ORDEN QUEDA EN EL PAPEL. El .json ya se guardaba diente por diente, pero el
+       informe --el .txt que se entrega y el .csv de Excel-- solo salia si alguien apretaba
+       la 'i'. Una sierra terminada entera dejaba la carpeta sin ningun informe.
+
+    3. HAY UN BOTON. Antes la salida eran tres teclas que solo decia un cartel que se borra
+       a los segundos ('o', ENTER y 's'). Aca se lee lo que la pantalla OFRECE y despues se
+       aprieta eso: si el boton no estuviera, o llevara a otra pantalla, falla.
     """
+    from afilado import panel
     from afilado.ordenes import Orden, Ordenes
 
     carteles: list[str] = []
+    botoneras: list[set] = []
     original = run_live.revision.componer_simple
 
     def espiar(vivo, referencia, cfg, estado, alto=None):
         if estado.mensaje:
             carteles.append(estado.mensaje)
-        return original(vivo, referencia, cfg, estado, alto)
+        pantalla = original(vivo, referencia, cfg, estado, alto)
+        botoneras.append(set(pantalla.botones))
+        return pantalla
 
     monkeypatch.setattr(run_live.revision, "componer_simple", espiar)
     monkeypatch.setattr(run_live, "Camara", camara)
-    ordenes = Ordenes(str(taller / "data" / "ordenes"))
+    carpeta = taller / "data" / "ordenes"
+    ordenes = Ordenes(str(carpeta))
     ordenes.abrir(Orden.nueva("7001", 3, 1))
 
-    # PRIMERA VUELTA. Sierras de UN diente: el primer anotado la completa y el siguiente ya
-    # no tiene donde, asi que sale el cartel. Y despues la 'o' SOLA, que es lo que decia el
-    # cartel viejo.
+    # PRIMERA VUELTA. Sierras de UN diente: el primer anotado la completa. Y despues la 'o'
+    # SOLA, que es lo que decia el cartel viejo y nunca cambio de sierra.
     _correr(hasta_completarla + [ord("o"), ord("q")], monkeypatch)
 
     completa = [texto for texto in carteles if "COMPLETA" in texto]
     assert completa, f"nunca salio el cartel de la sierra completa: {carteles}"
-    # El cartel nombra las TRES teclas, en el orden en que se aprietan.
-    assert "'o', ENTER y 's'" in completa[0]
-    # Y la 'o' sola NO cambio de sierra: por eso el cartel viejo era mentira.
-    assert Ordenes(str(taller / "data" / "ordenes")).abierta.sierra_actual == 1
+    # EL CARTEL DICE LAS DOS COSAS: que la sierra se termino y donde quedo la orden.
+    assert "SIERRA 1 COMPLETA" in completa[0]
+    assert "informe_7001.txt" in completa[0]
+    # Y EL PAPEL ESTA EN EL DISCO, no solo nombrado en un cartel que se borra.
+    assert (carpeta / "informe_7001.txt").is_file()
+    assert (carpeta / "informe_7001.csv").is_file()
 
-    # SEGUNDA VUELTA: las tres teclas que el cartel nombra, en ese orden.
-    _correr([ord("o"), _ENTER, ord("s"), ord("q"), ord("q")], monkeypatch)
+    # LA PANTALLA EN VIVO OFRECE VOLVER A LA ORDEN Y YA NO OFRECE ANOTAR: con la sierra
+    # completa, anotar a mano no puede anotar nada. Se miran las pantallas EN VIVO --las
+    # que tienen REVISAR-- porque es ahi donde esta la barra que cambia.
+    vivas = [botones for botones in botoneras if "revisar" in botones]
+    assert vivas, "nunca se dibujo la pantalla en vivo"
+    assert "volver_a_la_orden" in vivas[-1]
+    assert "anotar" not in vivas[-1]
+    # La 'o' sola NO cambio de sierra: sigue siendo cierto, y es por eso que el cartel
+    # viejo --que mandaba a apretarla-- era mentira.
+    assert Ordenes(str(carpeta)).abierta.sierra_actual == 1
 
+    # SEGUNDA VUELTA: la tecla del boton que la pantalla acaba de ofrecer. Tiene que caer
+    # en LA ORDEN y no en el historial, y de ahi la 's' pasa a la sierra siguiente.
+    vistos: list[str] = []
+    componer_panel = panel.componer
+
+    def espiar_panel(estado, alto, miniaturas=None):
+        vistos.append(estado.modo)
+        return componer_panel(estado, alto, miniaturas)
+
+    monkeypatch.setattr(panel, "componer", espiar_panel)
+    hasta_aca = len(botoneras)
+    # 'v' entra a la orden, 's' pasa a la sierra siguiente, dos ESC vuelven al taller
+    # --uno al historial y otro afuera-- y despues tres cuadros en vivo para mirar la barra.
+    _correr([ord("v"), ord("s"), _ESC, _ESC, 255, 255, 255, ord("q")], monkeypatch)
+
+    assert vistos, "la 'v' no abrio ninguna pantalla"
+    assert vistos[0] == panel.MODO_ORDEN, f"la 'v' cayo en {vistos[0]}, no en la orden"
     assert any("SIERRA 2 de 3" in texto for texto in carteles)
-    assert Ordenes(str(taller / "data" / "ordenes")).abierta.sierra_actual == 2
+    assert Ordenes(str(carpeta)).abierta.sierra_actual == 2
+
+    # Y EL FRENO SE SUELTA. Es lo que mas importa de todo esto: si la pantalla se quedara
+    # ofreciendo VOLVER A LA ORDEN despues de pasar de sierra, el programa no anotaria un
+    # diente mas nunca, y el operario no tendria forma de destrabarlo.
+    despues = [b for b in botoneras[hasta_aca:] if "revisar" in b]
+    assert despues, "no se volvio a dibujar la pantalla del taller"
+    assert "volver_a_la_orden" not in despues[-1]
+    assert "anotar" in despues[-1], "la sierra nueva no deja anotar"
 
 
 def test_el_cartel_sin_orden_abierta_manda_a_las_teclas_que_de_verdad_sirven(
@@ -1798,3 +2022,355 @@ def test_el_aviso_del_borrado_a_medias_sigue_dibujado_despues_de_la_b(
     # borrado trabado no la saca del historial. Es lo que hace que el reintento tenga
     # sentido.
     assert (taller / "data" / "ordenes" / "1234.json").is_file()
+
+
+# ---------------------------------------------------------------- frenar al terminar
+
+def test_con_la_sierra_completa_el_programa_deja_de_mirar_y_de_escribir(
+    taller: Path, monkeypatch
+) -> None:
+    """LA SIERRA COMPLETA FRENA LA CAPTURA AUTOMATICA. Es lo que pidio el taller: "una vez
+    que analiza todos los dientes tiene que frenar".
+
+    QUE PASABA: el programa seguia mirando cinco fotos por segundo, cerrando rachas y
+    llamando a anotar() --que con la sierra completa devuelve None-- y guardaba el .json
+    igual en cada una. Medido replicando este camino con una sierra de 3 dientes y 6 fotos
+    reales del taller: 3 anotados, 3 PERDIDOS y el .json reescrito al vacio las 3 veces.
+    Para el operario la pantalla parecia andar: el unico aviso era un cartel que se borra a
+    los segundos, y mientras tanto pasaba media sierra contra un programa que no anotaba.
+
+    Se mira por los dos lados que de verdad se pueden contar: cuantas veces se guardo el
+    .json, y que dice el renglon de progreso --el que esta arriba, al lado de la orden--
+    que es donde el operario se fija si tiene que seguir pasando dientes.
+    """
+    from afilado.ordenes import Orden, Ordenes
+
+    carpeta = taller / "data" / "ordenes"
+    Ordenes(str(carpeta)).abrir(Orden.nueva("5000", 1, 2))     # UNA sierra de DOS dientes
+    modelo = taller / "data" / "referencia" / "microscopio" / "modelo.jpg"
+    modelo.parent.mkdir(parents=True, exist_ok=True)
+    assert cv2.imwrite(str(modelo), _diente(0))
+
+    # Los guardados se cuentan DESPUES de abrir la orden: abrir() tambien guarda, y ese no
+    # es uno de los que esta prueba mira.
+    guardados: list[int] = []
+    guardar_de_verdad = Ordenes.guardar
+
+    def contar(self):
+        guardados.append(1)
+        return guardar_de_verdad(self)
+
+    monkeypatch.setattr(Ordenes, "guardar", contar)
+
+    progresos: list[str] = []
+    original = run_live.revision.componer_simple
+
+    def espiar(vivo, referencia, cfg, estado, alto=None):
+        progresos.append(estado.progreso_automatico)
+        return original(vivo, referencia, cfg, estado, alto)
+
+    monkeypatch.setattr(run_live.revision, "componer_simple", espiar)
+    monkeypatch.setattr(run_live, "Camara", _SierraQuePasa)
+
+    pendientes = [255] * 150 + [ord("q")]
+
+    def _waitKey(_e: int = 0) -> int:
+        return pendientes.pop(0) if pendientes else _ESC
+
+    monkeypatch.setattr(cv2, "waitKey", _waitKey)
+    cfg = config_mod.AppConfig(clases=["aprobada", "rechazada"], clases_defecto=["rechazada"])
+    cfg.interfaz.modo = "simple"
+    cfg.interfaz.evaluar_en_vivo = True
+    cfg.interfaz.nitidez_minima = 1.0
+    cfg.interfaz.segundos_entre_fotos = 0.05       # para no esperar cinco segundos reales
+    cfg.detector.tarea = "classify"
+    cfg.memoria.minimo_por_concepto = 1
+    run_live._ejecutar_revision(cfg, argparse.Namespace(grabar=None))
+
+    orden = Ordenes(str(carpeta)).abierta
+    assert orden.total_revisados == 2, "la sierra de dos dientes no se completo"
+    # UN GUARDADO POR DIENTE Y NINGUNO MAS. El de cerrar el programa no entra: ahi se
+    # escribe el informe, no el .json. Sin la guarda, _SierraQuePasa cierra una racha cada
+    # 0.40 s y en estos 150 cuadros habria varios guardados de mas, todos al vacio.
+    assert len(guardados) == 2, f"se guardo el .json {len(guardados)} veces"
+    # EL RENGLON DE ARRIBA NO PUEDE SEGUIR DICIENDO "mirando" CUANDO YA NO MIRA.
+    assert progresos[-1] == "sierra completa - ya no se anota", progresos[-1]
+    # Y una vez que lo dice, no vuelve a confirmar nada.
+    desde_que_freno = progresos[progresos.index("sierra completa - ya no se anota"):]
+    assert not [p for p in desde_que_freno if "confirmando" in p], desde_que_freno[:8]
+    # El informe quedo escrito solo, sin que nadie apretara la 'i'.
+    assert (carpeta / "informe_5000.txt").is_file()
+
+
+# ---------------------------------------------------------------- la cruz de arriba
+
+def test_la_cruz_de_arriba_cierra_el_programa_y_deja_la_orden_guardada(
+    taller: Path, monkeypatch
+) -> None:
+    """LA CRUZ DE ARRIBA TIENE QUE CERRAR EL PROGRAMA. Es lo otro que pidio el taller.
+
+    QUE PASABA, medido mandandole a la ventana de verdad el mismo mensaje que le manda
+    Windows cuando se aprieta la cruz (WM_CLOSE, cv2 4.13.0): en el cuadro siguiente la
+    ventana ya no existia, y en el de despues el cv2.imshow del bucle LA VOLVIA A ABRIR. El
+    programa seguia corriendo y la ventana volvia MUERTA --el callback del mouse se va con
+    la ventana vieja-- asi que los botones quedaban dibujados y ninguno respondia. Medido
+    con clics sintetizados: antes de la cruz llegaban, despues no llego ninguno.
+
+    Aca la ventana de mentira dice que existe cinco veces y despues que no, y se comprueba
+    que el bucle corta solo --sin ninguna tecla-- y que la orden queda en el papel.
+    """
+    from afilado.ordenes import Orden, Ordenes
+
+    carpeta = taller / "data" / "ordenes"
+    Ordenes(str(carpeta)).abrir(Orden.nueva("6000", 1, 4))
+
+    preguntas = {"cuantas": 0}
+
+    def ventana(*_a, **_k) -> float:
+        preguntas["cuantas"] += 1
+        return 1.0 if preguntas["cuantas"] <= 5 else 0.0
+
+    monkeypatch.setattr(cv2, "getWindowProperty", ventana)
+
+    dibujados: list[int] = []
+    original = run_live.revision.componer_simple
+
+    def espiar(vivo, referencia, cfg, estado, alto=None):
+        dibujados.append(1)
+        return original(vivo, referencia, cfg, estado, alto)
+
+    monkeypatch.setattr(run_live.revision, "componer_simple", espiar)
+
+    # NINGUNA TECLA DE SALIR en el guion: si el bucle no cortara por la ventana, seguiria
+    # hasta el ESC del final, y entonces habria dibujado las 60 pantallas.
+    _correr([255] * 60, monkeypatch)
+
+    assert len(dibujados) <= 8, f"el bucle siguio {len(dibujados)} cuadros despues de la cruz"
+    # Y LA ORDEN QUEDO GUARDADA al cerrar, que es la otra mitad del pedido.
+    assert (carpeta / "informe_6000.txt").is_file()
+    assert (carpeta / "informe_6000.csv").is_file()
+
+
+def test_una_ventana_que_nunca_dice_existir_no_cierra_el_programa(
+    taller: Path, monkeypatch
+) -> None:
+    """LO PEOR QUE PODRIA PASAR CON ESTO, y por eso esta la guarda.
+
+    Si en alguna maquina el backend de GUI contestara que no hay ventana aunque la haya
+    --otra version de OpenCV, otro backend, la PC del taller con otro driver-- el programa
+    se cerraria en el primer cuadro y el taller se quedaria sin nada. La guarda es simple:
+    un "no existe" solo vale despues de haber visto un "si existe". Si nunca lo vio, se
+    sigue como antes de todo esto: la cruz no cierra, y queda escrito en el registro.
+    """
+    from afilado.ordenes import Orden, Ordenes
+
+    Ordenes(str(taller / "data" / "ordenes")).abrir(Orden.nueva("6001", 1, 4))
+    monkeypatch.setattr(cv2, "getWindowProperty", lambda *_a, **_k: 0.0)
+
+    dibujados: list[int] = []
+    original = run_live.revision.componer_simple
+
+    def espiar(vivo, referencia, cfg, estado, alto=None):
+        dibujados.append(1)
+        return original(vivo, referencia, cfg, estado, alto)
+
+    monkeypatch.setattr(run_live.revision, "componer_simple", espiar)
+
+    _correr([255] * 12 + [ord("q")], monkeypatch)
+
+    assert len(dibujados) >= 12, (
+        f"el programa se cerro solo en el cuadro {len(dibujados)}: la guarda no esta"
+    )
+
+
+# ---------------------------------------------------------------------------
+# CRITICAR UN VEREDICTO: la foto al concepto que dice el operario, el renglon
+# corregido y el cuaderno con lo que el programa decia.
+#
+# Lo que mas se cuida aca es que criticar NO GASTE UN DIENTE. Por el camino de
+# archivar, contradecir el veredicto del diente 1 dejaba el 1 como estaba y
+# escribia un diente 2 que nadie miro, en el papel que contesta un reclamo.
+# ---------------------------------------------------------------------------
+
+
+def _criticas(base: Path) -> list[dict]:
+    import json
+
+    archivo = base / "data" / "criticas" / "criticas.jsonl"
+    if not archivo.is_file():
+        return []
+    return [
+        json.loads(linea)
+        for linea in archivo.read_text(encoding="utf-8").splitlines() if linea.strip()
+    ]
+
+
+def test_criticar_corrige_el_diente_y_no_gasta_uno_nuevo(taller: Path, monkeypatch) -> None:
+    """El camino entero del pedido del taller, con el bucle de verdad: el programa anota un
+    diente solo, el operario dice que eso esta mal y elige que era."""
+    # 400 cuadros quietos alcanzan para que la captura automatica anote el diente 1.
+    # Despues: k abre la critica, 2 elige 'rechazada' (en la critica no esta la galeria de
+    # modelos, asi que 1 es aprobada y 2 rechazada) y ENTER confirma.
+    teclas = [255] * 400 + [ord("k"), ord("2"), _ENTER, ord("q")]
+
+    orden = _correr_automatico(taller, monkeypatch, _Quieta, teclas)
+
+    assert orden.total_revisados == 1, "la critica gasto un diente de mas"
+    diente = orden.sierras[0].revisados[0]
+    assert diente.estado == "rechazada"
+    assert diente.aprobado is False
+    assert diente.parecido is None, "el parecido era del estado anterior"
+    assert "lo corrigio el operario" in diente.origen
+    # La foto fue a parar al concepto que dijo el operario, que es lo que llega al modelo.
+    assert len(_fotos(taller, "rechazada")) == 1
+    # Y quedo escrito que el programa se habia equivocado.
+    anotadas = _criticas(taller)
+    assert len(anotadas) == 1
+    assert anotadas[0]["es"] == "rechazada"
+    assert anotadas[0]["diente"] == 1
+    assert anotadas[0]["corrigio_la_orden"] is True
+    assert anotadas[0]["foto"].startswith("coleccion/rechazada/")
+
+
+def test_la_critica_queda_anotada_aunque_la_foto_no_entre(taller: Path, monkeypatch) -> None:
+    """El operario miro el diente de verdad y lo que dice vale igual. Negarse a anotar la
+    critica porque la foto no sirve para el dataset dejaria en el informe --el papel que
+    contesta un reclamo-- un veredicto que el taller ya dijo que esta mal.
+
+    Aca la foto se rechaza por repetida: es la misma que se acaba de archivar con 'a', y
+    una foto que entra dos veces al dataset con dos etiquetas distintas lo arruina.
+    """
+    teclas = [_ESPACIO, ord("a"), ord("k"), ord("2"), _ENTER, ord("q")]
+
+    orden = _correr_automatico(taller, monkeypatch, _Quieta, teclas)
+
+    diente = orden.sierras[0].revisados[0]
+    assert diente.estado == "rechazada"
+    assert "lo corrigio el operario" in diente.origen
+    anotadas = _criticas(taller)
+    assert len(anotadas) == 1
+    assert anotadas[0]["foto"] == ""
+    assert "YA LA GUARDASTE" in anotadas[0]["sin_foto"]
+    # Y la foto NO se duplico en el otro concepto.
+    assert _fotos(taller, "rechazada") == []
+    assert len(_fotos(taller, "aprobada")) == 1
+
+
+def test_estar_de_acuerdo_no_es_una_critica(taller: Path, monkeypatch) -> None:
+    """Elegir lo mismo que el programa dijo haria dos danos: ruido en el cuaderno --que
+    sirve para medir si el modelo nuevo arreglo lo que el viejo erraba-- y, peor, le
+    borraria el parecido al renglon del diente, que es un numero medido que hoy esta en el
+    papel del reclamo."""
+    # 'a' archiva una foto, con lo que la memoria pasa a tener con que comparar y la
+    # pantalla nombra el concepto 'aprobada'. Despues k y 1, que es ese mismo concepto.
+    teclas = [ord("a")] + [255] * 60 + [ord("k"), ord("1"), _ENTER, ord("q")]
+
+    orden = _correr_automatico(taller, monkeypatch, _Quieta, teclas)
+
+    # Si la pantalla no hubiera nombrado 'aprobada', esto habria quedado anotado como una
+    # critica cualquiera: que el cuaderno este vacio es lo que prueba que se reconocio que
+    # el operario estaba eligiendo la misma palabra que el programa.
+    assert _criticas(taller) == []
+    diente = orden.sierras[0].revisados[0]
+    assert diente.estado == "aprobada"
+    assert "lo corrigio" not in diente.origen, "se reescribio un renglon sin motivo"
+    # Y la foto no se guardo de nuevo: el camino se corta antes de tocar el disco.
+    assert len(_fotos(taller, "aprobada")) == 1
+
+
+def test_sin_veredicto_en_pantalla_la_k_no_abre_nada(taller: Path, monkeypatch) -> None:
+    """Sin foto de modelo ni memoria la pantalla dice SIN MODELO: no hay nada que
+    contradecir, y abrir la lista de conceptos ahi dejaria una critica contra un veredicto
+    en blanco."""
+    assert _correr([ord("k"), ord("1"), _ENTER, ord("q")], monkeypatch) == 0
+
+    assert _criticas(taller) == []
+    assert _fotos(taller, "aprobada") == []
+
+
+def test_la_critica_no_toca_la_orden_si_la_foto_no_es_la_del_diente_anotado(
+    taller: Path, monkeypatch
+) -> None:
+    """Con el diente 1 anotado y la sierra ya movida al 2, criticar lo que se ve ahora no
+    puede reescribir el renglon del 1: ese es un diente que nadie estaba discutiendo.
+
+    La camara entrega una pieza DISTINTA en cada cuadro, asi que lo que se ve cuando se
+    aprieta 'k' no es lo que quedo anotado.
+    """
+    teclas = [255] * 400 + [ord("k"), ord("2"), _ENTER, ord("q")]
+
+    orden = _correr_automatico(taller, monkeypatch, _CamaraFalsa, teclas, dientes=8)
+
+    anotadas = _criticas(taller)
+    assert len(anotadas) == 1, "la critica tiene que quedar escrita igual"
+    assert anotadas[0]["diente"] == 0
+    assert anotadas[0]["corrigio_la_orden"] is False
+    assert all("lo corrigio" not in d.origen for d in orden.sierras[0].revisados)
+
+
+@pytest.mark.parametrize("vuelve_al_primero, corregido, intacto", [
+    ([ord("1")], 1, 2),
+    ([], 2, 1),
+])
+def test_con_dos_dientes_la_critica_corrige_el_renglon_de_ESE_diente(
+    taller: Path, monkeypatch, vuelve_al_primero, corregido, intacto
+) -> None:
+    """Con dos dientes en la MISMA foto hay dos renglones, y la critica tiene que corregir
+    el del recuadro que el operario esta mirando.
+
+    MEDIDO antes de arreglarlo: la critica apuntaba al "ultimo diente anotado" de la sierra,
+    asi que criticar el de la IZQUIERDA ('1' g '2' g '1' k 2 ENTER) dejaba el cuaderno con
+    diente=2 y corregia el renglon 2 --exactamente igual que criticar el de la derecha--
+    mientras el renglon 1, el que el operario estaba mirando, seguia tal cual. El veredicto
+    del operario quedaba escrito sobre un diente que nadie estaba discutiendo, en el papel
+    que contesta un reclamo. Ahora cada recuadro sabe cual es su renglon: mira
+    renglones_de_esta_foto y _apuntar_al_diente() en run_live.
+    """
+    from afilado.ordenes import Orden, Ordenes
+
+    class _Dos(_CamaraFalsa):
+        def leer(self):
+            self.leidos += 1
+            return _dos_dientes()
+
+    # Una foto de modelo, para que haya veredicto en pantalla y el boton CRITICAR exista.
+    modelo = taller / "data" / "referencia" / "microscopio" / "modelo.jpg"
+    modelo.parent.mkdir(parents=True, exist_ok=True)
+    assert cv2.imwrite(str(modelo), _dos_dientes())
+    monkeypatch.setattr(run_live, "Camara", _Dos)
+    Ordenes(str(taller / "data" / "ordenes")).abrir(Orden.nueva("1234", 1, 6))
+
+    # Se anotan los DOS dientes de la foto con la 'g' y despues se critica uno: 'k' abre la
+    # critica, '2' elige rechazada --en la critica no esta la galeria de modelos, asi que 1
+    # es aprobada y 2 rechazada-- y ENTER confirma.
+    _correr(
+        [_ESPACIO, ord("1"), ord("g"), ord("2"), ord("g")]
+        + vuelve_al_primero + [ord("k"), ord("2"), _ENTER, ord("q")],
+        monkeypatch, recuadros=True,
+    )
+
+    orden = _ordenes(taller).abierta
+    assert orden.total_revisados == 2, "la critica gasto un diente"
+    renglones = {d.numero: d for d in orden.sierras[0].revisados}
+    assert renglones[corregido].estado == "rechazada"
+    assert "lo corrigio el operario" in renglones[corregido].origen
+    # Y EL OTRO RENGLON QUEDA COMO ESTABA: es un diente que nadie estaba discutiendo.
+    assert renglones[intacto].estado is None
+    assert "lo corrigio" not in renglones[intacto].origen
+    # El cuaderno tambien tiene que nombrar al diente correcto: es donde se mide en que se
+    # equivoca el programa.
+    assert _criticas(taller)[0]["diente"] == corregido
+
+
+def test_la_tecla_de_criticar_tambien_anda_en_el_modo_revision(taller: Path, monkeypatch) -> None:
+    """La tecla vive en el bucle, no en la pantalla, asi que anda en los dos modos aunque
+    el boton CRITICAR lo dibuje solo la pantalla del taller. Es lo mismo que pasa con la
+    'v': el README lo dice, y lo que el README dice tiene que ser verdad."""
+    teclas = [255] * 400 + [ord("k"), ord("2"), _ENTER, ord("q")]
+
+    orden = _correr_automatico(taller, monkeypatch, _Quieta, teclas, modo="revision")
+
+    anotadas = _criticas(taller)
+    assert len(anotadas) == 1
+    assert anotadas[0]["es"] == "rechazada"
+    assert orden.sierras[0].revisados[0].estado == "rechazada"

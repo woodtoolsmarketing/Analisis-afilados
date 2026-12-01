@@ -30,11 +30,13 @@ todo lo demas. **Sin el marcador a la vista no da milimetros**, ni ahora ni desp
 
 Lo importante es la segunda mitad: el sistema **aprende de los errores del operario que lo
 corrige**. Cuando la maquina se equivoca --aprueba un diente roto, o lo manda a
-`Dientes_rotos` cuando lo que hay es una mancha de aceite-- el operario aprieta una tecla y el
-sistema guarda esa foto en el concepto que corresponde, junto con un informe de lo que penso. Esas fotos se corrigen despues con
-calma, se le vuelven a dar al programa para que estudie, y el sistema se vuelve mas
-certero. Cuanto mas se lo usa y se lo corrige, mejor anda. No hace falta saber programar
-para alimentarlo: alcanza con apretar una tecla cuando se manda una macana.
+`Dientes_rotos` cuando lo que hay es una mancha de aceite-- el operario aprieta el boton
+**CRITICAR**, dice que era en realidad, y el sistema guarda esa foto en el concepto que
+corresponde, corrige el renglon de ese diente en la orden y deja anotado en que se habia
+equivocado. Esa foto entra **en el acto** a lo que el programa compara, y entra tambien al
+dataset con el que se entrena el modelo, sin tener que preparar nada aparte. Cuanto mas se lo
+usa y se lo corrige, mejor anda. No hace falta saber programar para alimentarlo: alcanza con
+apretar un boton cuando se manda una macana.
 
 ---
 
@@ -477,13 +479,23 @@ Se activa con `interfaz.modo: simple`, que es como viene.
   |      la memoria acierta 77% de las veces que decide                  |
   +----------------------------------------------------------------------+
 
-  [REVISAR] [ANOTAR DIENTE]   [OTRO MODELO] [ORDENES] [CONCEPTOS] [SALIR]
+  [REVISAR] [ANOTAR DIENTE] [CRITICAR]   [OTRO MODELO] [ORDENES] [CONCEPTOS] [SALIR]
 ```
 
-De esa fila de botones, **ANOTAR DIENTE y OTRO MODELO estan ahi para mostrar donde caen**: el
-primero necesita una orden abierta y el segundo mas de una foto de modelo, y hoy no se da
-ninguna de las dos cosas. Medido en vivo con la coleccion del taller, lo que se dibuja es
-`[REVISAR] [ORDENES] [CONCEPTOS] [SALIR]`.
+De esa fila de botones, **ANOTAR DIENTE, CRITICAR y OTRO MODELO aparecen cuando hay algo que
+hacer con ellos**: el primero necesita una orden abierta, el segundo que haya un **veredicto
+en pantalla** --con `ESPERANDO` o `ENFOCANDO` no esta-- y el tercero mas de una foto de
+modelo. Medido en vivo con la coleccion del taller:
+
+| Lo que hay | La fila que se dibuja |
+|---|---|
+| sin orden y sin veredicto | `[REVISAR] [ORDENES] [CONCEPTOS] [SALIR]` |
+| sin orden, con veredicto | `[REVISAR] [CRITICAR] [ORDENES] [CONCEPTOS] [SALIR]` |
+| con orden y con veredicto | `[REVISAR] [ANOTAR DIENTE] [CRITICAR] [ORDENES] [CONCEPTOS] [SALIR]` |
+
+**Y hay un caso en que esta fila cambia entera**: cuando se terminan los dientes de la sierra
+de la orden, el boton grande pasa a ser **VOLVER A LA ORDEN** y ANOTAR DIENTE desaparece. Esta
+contado en [Cuando se terminan los dientes de la sierra, el programa FRENA](#cuando-se-terminan-los-dientes-de-la-sierra-el-programa-frena).
 
 **Arriba de esa tarjeta la pantalla no escribe nada.** Los unicos titulos de la pantalla son
 los de las dos fotos de arriba: `SIERRA` y, a la derecha, `MODELO APROBADO` --que pasa a
@@ -524,9 +536,13 @@ componiendo `componer_simple` a 1280x672 con los conceptos del taller:
   [OTRA PIEZA] [GUARDAR SIERRA_NUEVA_TP] [GUARDAR DIENTES_ROTOS] [CONCEPTOS] [SALIR]
 ```
 
-**El boton ORDENES no esta en esa fila y no es un olvido**: con los nombres de concepto de
-verdad ya no entra, y se cae antes de montarse sobre otro (ver el parrafo de mas abajo). A las
-ordenes se llega con la tecla `o`, que queda escrita arriba a la izquierda.
+**Los botones ORDENES y CRITICAR no estan en esa fila y no es un olvido**: con los nombres de
+concepto de verdad ya no entran, y se caen antes de montarse sobre otro (ver el parrafo de mas
+abajo). A las ordenes se llega con la tecla `o` y a la critica con la `k`, las dos escritas
+arriba a la izquierda. Medido con los nombres del taller: los de guardar terminan en x=866 y
+CONCEPTOS arranca en x=979, o sea 113 px libres, y CRITICAR pide 140. Con los conceptos de
+siempre (`aprobada` / `rechazada`) si entra: la fila queda
+`[OTRA PIEZA] [GUARDAR BUENA] [GUARDAR MALA] [CRITICAR] [ORDENES] [CONCEPTOS] [SALIR]`.
 
 **Esos dos botones de guardar dicen el nombre del concepto**, asi que en el taller de hoy no
 dicen BUENA y MALA: dicen **GUARDAR SIERRA_NUEVA_TP** y **GUARDAR DIENTES_ROTOS** (medido
@@ -548,11 +564,14 @@ la tecla sigue andando y queda **escrita arriba a la izquierda**, debajo del res
 orden:
 
 ```
-  teclas:  o ordenes
+  teclas:  o ordenes   k criticar
 ```
 
-Medido hoy en el taller: dice solo `o ordenes`. El `m modelo` se agrega a ese renglon
-**unicamente si hay mas de una foto de modelo cargada**, y la galeria del taller esta
+Medido hoy en el taller, con la pantalla congelada y un veredicto a la vista: dice
+`o ordenes   k criticar`, y ocupa 184 px de los 260 que hay antes del titulo SIERRA. Sin
+veredicto en pantalla el `k criticar` no aparece --no hay nada que contradecir, y nombrar la
+tecla seria prometer una pantalla que no se va a abrir--. El `m modelo` se agrega a ese
+renglon **unicamente si hay mas de una foto de modelo cargada**, y la galeria del taller esta
 vacia. El `c conceptos` aparece ahi por lo mismo: solo cuando el boton CONCEPTOS tampoco
 entro.
 
@@ -570,6 +589,7 @@ se esta mirando.
 | Pantalla | El renglon dice |
 |---|---|
 | CONCEPTOS | `teclas:   1-9 elegir   ENTER guardar aca   n nuevo   d bueno/malo   v ver fotos   b borrar   ESC volver` |
+| CRITICAR EL VEREDICTO | `teclas:   1-9 elegir   ENTER es esto   n nuevo   d bueno/malo   v ver fotos   b borrar   ESC volver` |
 | VER FOTOS | `teclas:   1-8 elegir   b borrar la elegida   espacio ver mas   ESC volver` |
 | La ORDEN | `teclas:   s siguiente sierra   x saltear este diente   i informe   n orden nueva   ESC volver` |
 | El HISTORIAL | `teclas:   1-4 elegir   ENTER retomar   e exportar   b borrar   n orden nueva   espacio ver mas   ESC volver` |
@@ -681,11 +701,13 @@ microscopio y se vea como se porta.
 | `a` | **GUARDAR BUENA** | Archiva la foto en el primer concepto sano. |
 | `r` | **GUARDAR MALA** | Archiva la foto en el primer concepto de rechazo. |
 | `g` | **ANOTAR DIENTE** | Dice "este diente ya lo mire": lo anota en la orden con el veredicto que esta en pantalla, **sin** archivar la foto en la coleccion. |
+| `k` | **CRITICAR** | Dice que el veredicto que esta en pantalla **esta mal** y en que quedo de verdad: la foto va al concepto que elige el operario, el renglon de ese diente queda corregido y lo que el programa decia queda anotado. Ver [Cuando el veredicto esta mal](#cuando-el-veredicto-esta-mal-el-boton-criticar). |
 | `c` | **CONCEPTOS** | Abre el panel: elegir a que carpeta va la foto, crear conceptos nuevos, ver y borrar fotos. |
 | `o` | **ORDENES** | Abre el **historial de ordenes**: todas las guardadas, la mas nueva arriba. De ahi se retoma una, se exporta, se borra o se carga una nueva. |
+| `v` | **VOLVER A LA ORDEN** | Va **derecho a la orden abierta**, sin pasar por el historial. El boton aparece solo cuando la sierra quedo completa; la tecla anda siempre que haya una orden abierta, y sin orden abierta avisa `NO HAY ORDEN ABIERTA - apriete ORDENES`. |
 | `f` | — | **Agrega** lo que se ve como una foto de modelo nueva. |
 | `m` | **OTRO MODELO** | Pasa a la siguiente foto de modelo. |
-| `q` o `ESC` | **SALIR** | Cierra el programa. |
+| `q`, `ESC` o **la cruz de arriba** | **SALIR** | Cierra el programa, y antes deja el informe de la orden escrito. |
 
 **El texto de los botones de guardar sigue al nombre del concepto.** Dice `GUARDAR BUENA` y
 `GUARDAR MALA` solo cuando los conceptos se llaman `aprobada` y `rechazada`; con los del
@@ -696,10 +718,63 @@ la lista porque es el primero seria inventar una etiqueta. Lo mismo la `r` sin c
 defecto.
 
 **La `g` es la unica que anota sin archivar.** El boton aparece en vivo y solo con una orden
-abierta; sin orden abierta la tecla avisa `NO HAY ORDEN ABIERTA - apreta 'o'`. Despues de
+abierta; sin orden abierta la tecla avisa `NO HAY ORDEN ABIERTA - apreta 'o': ahi se retoma
+una o se carga con 'n'`. Con la **sierra completa** el boton desaparece y la tecla avisa
+`ESTA SIERRA YA ESTA COMPLETA - apriete VOLVER A LA ORDEN`. Despues de
 anotar **hay que mover la sierra**: sobre la misma imagen avisa `ESTE DIENTE YA SE ANOTO -
 mueva la sierra`. La `a` y la `r` hacen las dos cosas: archivan la foto **y**, con orden
-abierta, anotan el diente.
+abierta, anotan el diente -- salvo que ese diente **ya tenga renglon**, que es lo de abajo.
+
+**GUARDAR sobre un diente que YA tiene renglon archiva la foto y no anota nada.** El caso es
+este: la captura automatica anota el diente 9, el operario mira la pantalla, no esta de
+acuerdo y aprieta GUARDAR MALA sobre esa **misma** imagen. `anotar()` escribe el **proximo**
+diente sin anotar, asi que por ahi quedaba un renglon del diente 10 con el estado que el
+operario dijo del 9: un diente que nadie miro, contado como revisado en el papel que contesta
+un reclamo. Medido en el bucle de verdad --sierra de 6 dientes, pieza quieta, corrido contra
+una copia del codigo sin la guarda-- **2 revisados en vez de 1**, y las dos fotos de prueba
+distaban 0.0014 con la firma de `automatico.huella()`: la misma foto, con el corte de "es otro
+diente" en 0.07. Pasa igual con la `g` y despues la `a`, y desde el panel de CONCEPTOS.
+
+Ahora la foto **se archiva igual** --archivar es ensenarle a la memoria y meter la foto al
+dataset, que no tiene nada que ver con el conteo de la orden-- y lo unico que se saca es el
+renglon. El cartel dice las dos cosas: `ESTE DIENTE YA SE ANOTO - la foto se guardo igual -
+para cambiar el veredicto apriete CRITICAR`. La segunda mitad sale **solo** cuando el renglon
+dice algo distinto de lo que se acaba de archivar y el boton esta en pantalla; si ya decian lo
+mismo no hay nada que cambiar, y CRITICAR contestaria `ESO ES LO MISMO QUE DECIA EL PROGRAMA`.
+Para cambiar el renglon esta [CRITICAR](#cuando-el-veredicto-esta-mal-el-boton-criticar), que
+**corrige** el que ya esta escrito en vez de agregar uno.
+
+**Con la sierra ya completa el cartel es otro:** `ESTA SIERRA YA ESTA COMPLETA - apriete VOLVER
+A LA ORDEN - la foto se guardo igual`. Ahi no queda diente que anotar, y lo que el operario
+tiene que hacer es ir a la orden --el boton grande ya cambio-- y no discutir un veredicto.
+
+**Lo mismo vale para la `g`, y la pregunta es por el DIENTE, no por la foto.** La huella con
+la que el programa reconoce "este diente ya lo anote" es del **cuadro entero** --asi la toma
+la captura automatica-- y con eso alcanza mientras la pantalla muestre un diente, que es el
+taller de hoy: ahi la foto **es** el diente. Con dos dientes en la misma imagen no alcanza, y
+las dos salidas faciles estan medidas y las dos estan mal:
+
+- **preguntando solo por la foto** (como estaba), anotar el diente de la derecha despues del
+  de la izquierda no escribe nada: **1 revisado en vez de 2**, con la `g` y con GUARDAR. Un
+  diente que el operario miro y el informe no cuenta.
+- **preguntando por la foto solo cuando hay un diente a la vista** (lo barato), cinco `g`
+  sobre el **mismo** recuadro dejan **5 renglones en el mismo segundo**: cuatro dientes
+  inventados, que es peor que perder uno.
+
+Asi que el programa deja escrito tambien **cual recuadro** quedo anotado, y pregunta por ese.
+Con los recuadros apagados hay un diente solo --medido: `len(estado.dientes) == 1` en todas
+las vueltas de una corrida entera-- y es exactamente lo mismo que preguntar por la foto.
+Medido en el bucle de verdad, con la copia de antes al lado para comparar:
+
+| lo que se aprieta | antes | ahora |
+|---|---|---|
+| un diente: la automatica anota y despues `r` | 2 | **1** |
+| un diente: `g` y despues `a` | 2 | **1** |
+| un diente: congelado y diez `g` | 1 | 1 |
+| un diente: dos `r` seguidas (la foto repetida ya las frenaba) | 1 | 1 |
+| dos dientes: `1` `g` `2` `g` | 1 | **2** |
+| dos dientes: `1` y cinco `g` sobre ese recuadro | 1 | 1 |
+| dos dientes: `1` `a` `2` `r` | 2 | 2 |
 
 **La `f` no tiene boton en ninguna pantalla.** Es la unica tecla asi en la pantalla del
 taller, y al reves, CERRAR ORDEN es lo unico que solo se hace con el mouse.
@@ -1080,6 +1155,20 @@ conviene saber:
 > que se compara todo lo demas. **Para solo mirar se sale con `ESC`, `q` o VOLVER**, que no
 > archivan nada.
 
+**ESTE MISMO PANEL ES EL DE LA CRITICA, con otra pregunta.** Entrando con la `k` --el boton
+CRITICAR-- la lista es la misma pero la cabecera dice **CRITICAR EL VEREDICTO** y, debajo,
+`el programa decia: DESAPROBADO - Dientes_rotos al 76% - la memoria`; a la derecha, bajo la
+foto, dice **Y CORRIGE EL RENGLON DEL diente 9 de la sierra 1**, y el boton verde GUARDAR ACA
+pasa a ser el ambar **ES ESTO**. Hay dos diferencias de fondo con el panel de arriba, y las
+dos son a proposito:
+
+- **La fila `foto de modelo` no esta.** Es un destino posible para una foto, pero no es una
+  respuesta a "que es este diente": elegirla dejaria esa palabra como estado del diente en el
+  informe. Asi que en la critica **el primer concepto es la tecla `1`**, no la `2`.
+- **La fila que viene elegida no es la del concepto que se esta criticando.** Si lo fuera, el
+  `ENTER` de reflejo elegiria la misma palabra que el programa acaba de decir, que no es una
+  critica --y el programa lo rechaza diciendolo--.
+
 **Las filas 3 y 4 son las que destraban el cartel FALTAN FOTOS.** Ahi el operario lee que le
 falta **una** foto y a que concepto: es una tarea de un minuto. Sin ese renglon la fila decia
 `2 fotos` y nada mas, porque un concepto flaco no aparece en la cuenta de aciertos --la
@@ -1414,9 +1503,15 @@ clientes que se llaman Quiroga.
   figura como tal. Que falte uno es un dato, no un hueco.
 - **GUARDAR INFORME** (`i`) deja dos archivos en `data/ordenes/`: `informe_5113546.txt` para
   imprimir o mandar, y `informe_5113546.csv` para abrir en Excel, con **una fila por
-  diente**. Al cerrar la orden se escriben solos. **Los dos se escriben por separado y la
-  pantalla dice que mitad salio**: si falta el `.txt` nombra la planilla, si falta el `.csv`
-  nombra el informe, y si no salio ninguno dice que hay que revisar el disco.
+  diente**. **Los dos se escriben por separado y la pantalla dice que mitad salio**: si falta
+  el `.txt` nombra la planilla, si falta el `.csv` nombra el informe, y si no salio ninguno
+  dice que hay que revisar el disco.
+- **Y se escriben SOLOS en tres momentos**, sin que nadie apriete la `i`: al **cerrar la
+  orden**, al **terminar los dientes de una sierra** y al **cerrar el programa** --por SALIR,
+  por la `q` o por la cruz de arriba--. Antes solo salian con la `i` o al cerrar la orden,
+  asi que una sierra revisada entera podia quedar con el `.json` al dia y **ningun papel**.
+  Cuesta **2,7 ms** medidos, asi que no se nota ni al salir ni entre dos dientes. Pisan el
+  informe anterior del mismo numero a proposito: lo que vale es el ultimo.
 - Se guarda **despues de cada diente**, no al final: un corte de luz a mitad de una sierra
   no puede borrar dos horas de trabajo. Cuesta poco: medido, **0,8 ms** sin fsync y **1,2 ms**
   con los datos forzados al disco (`src/afilado/ordenes.py:1239`). Y si cerras el programa,
@@ -1512,8 +1607,8 @@ toca una tecla.
 > Arrancar en 1,0 s entre fotos era inusable: eran cinco segundos de sierra quieta por diente,
 > casi siete minutos de inmovilidad en una sierra de 80.
 
-Arriba, al lado de la orden, se ve en que esta: `mirando`, `confirmando: 3 de 5`, o
-`diente anotado - pase al siguiente`.
+Arriba, al lado de la orden, se ve en que esta: `mirando`, `confirmando: 3 de 5`,
+`diente anotado - pase al siguiente`, o `sierra completa - ya no se anota`.
 
 **Por que cinco y no una.** Una sola foto puede agarrar el momento en que la pieza se esta
 acomodando, el reflejo de una lampara o la mano cruzando. Cinco seguidas que dan lo mismo
@@ -1526,6 +1621,175 @@ quieren decir dos cosas a la vez: que la pieza esta **quieta** y que el veredict
 > que ya usa el programa para no guardar dos veces la misma foto, y esta medido: archivo
 > identico 0.0000, el mismo frame con otra exposicion 0.0063-0.0074, tomas realmente
 > distintas 0.0315-0.3296.
+
+#### Cuando el veredicto esta mal: el boton CRITICAR
+
+El programa dice **DESAPROBADO - se parece a Dientes_rotos (76%)**. Si eso esta mal, el boton
+**CRITICAR** (tecla `k`) es donde se dice. Se abre la lista de conceptos con una pregunta
+distinta a la de siempre --arriba dice **CRITICAR EL VEREDICTO** y, abajo, `el programa decia:
+DESAPROBADO - Dientes_rotos al 76% - la memoria`-- y el operario elige **que era en
+realidad**. Confirma con **ES ESTO** o con ENTER; con ESC no pasa nada.
+
+Al confirmar pasan tres cosas, y **cada una se dice en el cartel**:
+
+1. **La foto va al concepto que eligio el operario**, a `data/coleccion/<concepto>`. Esto es
+   lo unico que llega al modelo: de esa carpeta sale el dataset (ver [EL CICLO DE
+   APRENDIZAJE](#6-el-ciclo-de-aprendizaje-la-parte-mas-importante)) y es tambien lo que la
+   memoria compara en el acto, asi que el veredicto del diente siguiente ya la tiene en
+   cuenta.
+2. **El renglon de ese diente queda corregido** en la orden, con el estado nuevo y, debajo,
+   `lo corrigio el operario (decia Dientes_rotos al 76%)`. El informe imprime las dos cosas:
+   en que quedo y que decia el programa.
+3. **Queda anotado en el cuaderno de criticas**, `data/criticas/criticas.jsonl`: una linea por
+   critica con lo que decia el programa, con cuanto, quien lo dijo, que dijo el operario, la
+   foto y de que diente se hablaba.
+
+**CRITICAR no es lo mismo que GUARDAR**, aunque las dos manden una foto a un concepto:
+
+| | GUARDAR (`a`, `r`, el panel de CONCEPTOS) | CRITICAR (`k`) |
+|---|---|---|
+| La foto | va al concepto elegido | va al concepto elegido |
+| La orden | **anota el diente que sigue**, salvo que ese diente ya tenga renglon: ahi no anota nada (ver 5.1) | **corrige el renglon del diente que se esta mirando** |
+| Lo que el programa decia | queda en el origen de ese renglon | queda en el renglon **y** en el cuaderno |
+| Cuando aparece | siempre | solo si hay un veredicto en pantalla |
+
+**Criticar NO gasta un diente, y eso es todo el motivo de que exista.** Anotar y corregir son
+dos cosas distintas: `anotar()` escribe el **proximo** diente sin anotar. Medido en el bucle de
+verdad, cambiando una funcion por la otra en una orden con un diente anotado solo y una
+critica: la orden terminaba con **2 revisados en vez de 1**, y el segundo renglon era un diente
+que nadie miro, contado como revisado en el papel que contesta un reclamo.
+
+**GUARDAR tampoco gasta un diente** cuando la foto es la del diente que ya tiene renglon: la
+foto entra al concepto, el renglon queda como estaba y el cartel lo dice. Es la misma cuenta,
+medida aparte por ese otro camino --la captura automatica anota y despues entra una `r`: 2
+revisados en vez de 1-- y se explica en 5.1.
+
+**De que diente habla la critica.** Del que se esta mirando, y son **dos** preguntas.
+
+La primera: la foto que esta en pantalla **es** la del ultimo diente anotado? Se le pregunta a
+la captura automatica con la misma regla que ya frena la tecla `g`: de los 91 pares de fotos
+distintas que tenia la coleccion del taller, el par mas parecido daba 0.0855 y el corte esta en
+0.07 --medido de nuevo el 18/11/2026 con las 15 fotos de hoy, 105 pares: el mas parecido da
+0.1384 y **ninguno** baja del corte. Si la sierra ya se movio al diente siguiente, la critica
+**no toca la orden** --y el panel lo dice antes de confirmar, con `no cambia ningun renglon de
+la orden`-- pero la foto y el cuaderno quedan igual.
+
+La segunda: **cual** de los renglones es el de este diente. Con dos dientes en la misma foto
+hay dos renglones y la primera pregunta contesta que si para los dos, asi que el programa deja
+escrito que renglon le toca a cada recuadro --la misma libreta que frena la `g`, ver 5.1.
+Apuntar al "ultimo diente anotado" de la sierra, que es como estaba, estaba mal y esta medido:
+anotando los dos dientes con la `g` y criticando despues el de la **izquierda**, el cuaderno
+quedaba con `diente=2` y se corregia el renglon **2** --igual que criticando el de la derecha--
+mientras el renglon 1, el que el operario estaba mirando, seguia tal cual. Si el recuadro no
+tiene renglon, o el renglon es de **otra** sierra --porque la sierra se completo entre la
+anotacion y la critica-- la critica no toca la orden y el cartel lo dice.
+
+**La critica se anota aunque la foto no entre.** Si la foto esta movida, la camara congelada o
+es la misma que ya se archivo, no entra al dataset --una foto mal etiquetada no se nota hasta
+que el modelo sale raro-- pero el operario miro el diente de verdad y lo que dice vale: el
+renglon se corrige igual y el cartel avisa `LA FOTO NO ENTRO: <motivo>`.
+
+**Elegir lo mismo que dijo el programa no es una critica** y el programa lo dice:
+`ESO ES LO MISMO QUE DECIA EL PROGRAMA - para sumar la foto a ese concepto use GUARDAR`. No se
+anota nada, por dos razones: el cuaderno sirve para medir en que se equivoca el programa, y
+corregir un diente a lo mismo que ya decia le **borraria el parecido** al renglon, que es un
+numero medido que esta en el papel del reclamo.
+
+**Cuando el boton NO aparece.** Cuando la pantalla no esta diciendo en que quedo la pieza:
+`ESPERANDO`, `ENFOCANDO`, `SIN MODELO`, `SIN MEMORIA`, `NO ESTOY SEGURO` y `FALTAN FOTOS`. En
+los dos ultimos el programa reconoce algo pero **no nombra ningun concepto**, y una critica
+contra un "no se" quedaria en el cuaderno sin nada en la columna de lo que el programa decia;
+ahi lo que corresponde es GUARDAR, que es justo lo que la pantalla esta pidiendo. Con la tecla
+`k` apretada igual, avisa `NO HAY VEREDICTO QUE CRITICAR - espere el cartel de la pieza`.
+
+**Lo que el cuaderno NO hace:** no entrena nada ni toca ningun modelo. Lo que entrena es la
+foto que quedo en el concepto; el cuaderno es el registro de **por que** quedo ahi, y lo lee
+quien va a entrenar. Hoy ningun programa del taller lo abre.
+
+#### Cuando se terminan los dientes de la sierra, el programa FRENA
+
+Al anotar el **ultimo** diente de la sierra pasan tres cosas de una vez:
+
+1. **Deja de anotar.** La captura automatica se apaga: el programa ya no mira ni confirma
+   nada, y el renglon de arriba lo dice con `sierra completa - ya no se anota`.
+2. **La orden queda en el papel.** Se escriben solos el `informe_<numero>.txt` y el `.csv`,
+   sin que nadie apriete la `i`.
+3. **El boton grande cambia.** Donde estaba REVISAR aparece **VOLVER A LA ORDEN**, y
+   **ANOTAR DIENTE desaparece** --con la sierra completa no puede anotar nada--. REVISAR se
+   corre al lado, en gris y mas chico: congelar no anota nada, asi que se puede seguir
+   archivando fotos para que la memoria aprenda.
+
+```
+  ORDEN 5113546  -  sierra 1 de 3  -  diente 24 de 24    sierra completa - ya no se anota
+
+                         SIERRA 1 COMPLETA - informe en informe_5113546.txt
+
+  [VOLVER A LA ORDEN] [REVISAR]        [ORDENES] [CONCEPTOS] [SALIR]
+```
+
+**El boton va derecho a la orden**, no al historial: esa es toda la diferencia con ORDENES.
+Ahi adentro esta la `s` para pasar a la **sierra siguiente**, la `i` para el informe y
+**CERRAR ORDEN**. Su tecla es la `v`.
+
+> **POR QUE ES UN BOTON Y NO UN CARTEL.** Antes el programa **no frenaba**: seguia mirando,
+> cerrando rachas y llamando a anotar, que con la sierra completa no anota nada y devuelve
+> vacio. El operario pasaba dientes contra un programa que los tiraba, y lo unico que lo
+> avisaba era un cartel que nombraba tres teclas en orden --`'o'`, `ENTER` y `'s'`-- y que
+> **se borra a los pocos segundos**. El que no lo leia a tiempo se quedaba delante de una
+> pantalla que parecia andar.
+>
+> **MEDIDO en el bucle de verdad**, con una sierra de **dos** dientes y una camara que pasa
+> un diente cada 0,40 s, 150 cuadros: con el freno puesto el `.json` se escribe **2 veces**
+> --una por diente-- y sin el, **10**. O sea **8 escrituras al vacio**: ocho dientes que el
+> operario paso y que no quedaron en ninguna parte. Replicando el mismo camino con 6 fotos
+> reales del taller sobre una sierra de 3: **3 anotados y 3 perdidos**.
+
+**La sierra completa no es la orden completa.** Una orden puede tener varias sierras, asi que
+terminar una **no cierra** la orden: cerrarla le pone la fecha de cierre y ya no se retoma, y
+eso lo decide el operario desde **CERRAR ORDEN**. Cuando se terminan **todas** las sierras, el
+cartel dice `ORDEN COMPLETA` en vez de `SIERRA n COMPLETA`.
+
+> **El cartel tiene un tope medido y suelta lo de atras si no entra.** Va centrado a cuerpo
+> 22, asi que entran 1244 px: lo que sobra se corta por los **dos** lados y no se lee nada,
+> ni la parte que si entraba. El numero de orden lo teclea el operario --el formulario le
+> deja 40 letras-- y el nombre del informe sale de ahi. Medido con las tres partes puestas:
+> con el numero del taller (7 letras) el cartel mide **844 px** y entra; con 39 letras,
+> **1210 px** y entra; con 40, **1633 px** y **no entra**. Ahi se suelta el **nombre del
+> archivo**, que es lo menos importante: lo que no se suelta nunca es que la sierra termino
+> y que falta la foto de prueba, que son las dos cosas que el operario tiene que hacer.
+> Esta en `revision.cartel_que_entra()`.
+
+#### La cruz de arriba cierra el programa
+
+Apretar la **cruz** de la barra de titulo cierra el programa igual que SALIR, y antes de
+cerrar deja el informe de la orden escrito.
+
+> **ANTES NO CERRABA, y lo que hacia era peor.** Medido mandandole a la ventana el mismo
+> mensaje que le manda Windows cuando se aprieta la cruz (`WM_CLOSE`), **con los dos OpenCV
+> del proyecto**, que no son el mismo: 4.13.0 en el `.venv` de desarrollo y **4.14.0 en el
+> `.venv-taller`, que es el que va adentro del `.exe`**. Los dos dan lo mismo:
+>
+> | Cuadro | Que pasaba |
+> |---|---|
+> | 18 | se aprieta la cruz |
+> | 19 | la ventana ya no existe |
+> | 20 | **el `cv2.imshow` del bucle la vuelve a abrir** |
+>
+> O sea que la ventana reaparecia sola y el programa seguia corriendo. Y reaparecia
+> **muerta**: el callback del mouse se va con la ventana vieja, asi que los **botones
+> quedaban dibujados y ninguno respondia**. Medido con clics sintetizados sobre la ventana:
+> antes de la cruz llegaban, despues no llego ninguno.
+>
+> **MINIMIZAR NO ES CERRAR**, y habia que comprobarlo antes de usar esto: si minimizar diera
+> lo mismo, el programa se cerraria solo cada vez que el operario mira otra cosa. Medido en
+> la misma ventana y con los dos OpenCV: minimizada **1.0**, tapada **1.0**, escondida
+> **1.0**, restaurada **1.0**. El **0.0** aparece solo cuando la ventana se destruye de
+> verdad.
+>
+> Y hay una guarda: un "la ventana no existe" **solo vale despues de haber visto un "si
+> existe"**. Si en alguna maquina el backend de GUI contestara mal, lo peor que puede pasar
+> es que la cruz siga sin cerrar --como hasta ahora-- en vez de que el programa se cierre
+> solo en el primer cuadro y el taller se quede sin nada.
 
 #### De cada diente anotado QUEDA UNA FOTO
 
@@ -1644,7 +1908,9 @@ frame y se analiza. Queda una foto quieta con su veredicto, que se puede mirar c
 | `a` | **GUARDAR \<primer concepto sano\>** | Archiva la foto congelada en el **primer concepto sano**. Hoy, `Sierra_Nueva_TP`. |
 | `r` | **GUARDAR \<primer concepto de defecto\>** | Archiva la foto congelada en el **primer concepto de defecto**. Hoy, `Dientes_rotos`. |
 | `f` | — | **Agrega** lo que se ve como una foto de modelo nueva y la deja elegida. No pisa ninguna. |
-| `q` o `ESC` | **SALIR** | Cierra el programa. |
+| `v` | — | Va derecho a la **orden abierta**. La tecla es la misma del modo simple --vive en el bucle, no en la pantalla-- pero **aca no hay boton**: el de VOLVER A LA ORDEN lo dibuja solo la pantalla del taller. |
+| `k` | — | **Critica el veredicto** que esta en pantalla. Igual que la `v`: la tecla anda en los dos modos porque vive en el bucle, pero el boton CRITICAR lo dibuja solo la pantalla del taller. |
+| `q`, `ESC` o **la cruz de arriba** | **SALIR** | Cierra el programa, y antes deja el informe de la orden escrito. |
 
 **Los dos botones de guardar siguen a los conceptos que hay**, igual que en la pantalla
 simple: con los conceptos de hoy dicen **GUARDAR SIERRA_NUEVA_TP** y **GUARDAR DIENTES_ROTOS**
@@ -1739,6 +2005,17 @@ python scripts/construir_clasificacion.py --coleccion data/coleccion --clase apr
 > es entrenar sin una clase porque alguien se olvido de ponerla en la linea de comandos, y
 > que el modelo nunca pueda decirla.
 
+**Las fotos de las CRITICAS entran por el mismo camino**, sin nada que agregar: una critica
+deja su foto en `data/coleccion/<concepto>`, que es lo que lee `--coleccion`. **Comprobado**
+sobre una copia de la coleccion del taller (15 fotos en 4 conceptos; en `Desktop\Afilado` no se
+escribio nada): agregando una foto como la que deja una critica en `Sierra_Afilada`, ese
+concepto pasa de 3 a 4 fotos y la foto queda en
+`clasificacion/train/Sierra_Afilada/Sierra_Afilada_004.jpg` --el script renombra las fotos, asi
+que se la identifico comparando la imagen: diferencia media 0.063 sobre 255--. Con los filtros
+de fabrica (`--nitidez-minima 60`, `--dedup 6.0`) el resultado es el mismo: 11 de train y 5 de
+val. Quien entrena puede ver **cuales** de esas fotos entraron por una critica cruzando
+`data/criticas/criticas.jsonl` por el campo `foto`, que guarda la ruta relativa a `data`.
+
 ### 5.2 Modo deteccion/medicion (`tarea: detect` o `segment`)
 
 Cuando se active la medicion con ArUco, el programa dibuja cajas/contornos y usa estas teclas:
@@ -1821,6 +2098,11 @@ deja mejor.**
 > cualquier otro. Eso entra en la memoria **en el acto**, sin fin de semana, sin Roboflow y
 > sin reentrenar nada: el diente siguiente ya se compara contra esa foto. Ver "La memoria"
 > en la seccion 5.1.
+>
+> **Y cuando lo que esta mal es un veredicto que el programa ya escribio**, el camino es
+> CRITICAR (tecla `k`): hace lo mismo con la foto **y ademas** corrige el renglon del diente
+> en la orden y deja anotado en que se equivoco el programa. Ver
+> [Cuando el veredicto esta mal](#cuando-el-veredicto-esta-mal-el-boton-criticar).
 >
 > El ciclo de abajo queda escrito porque es a donde se va el dia que haya un modelo
 > entrenado y se midan dientes, no porque sea lo que se hace hoy.
@@ -1991,6 +2273,7 @@ Analisis-afilado/
 │   ├── conceptos.py          <- las carpetas de la coleccion y cual es defecto
 │   ├── dientes.py            <- separa los dientes de una foto
 │   ├── automatico.py         <- la captura automatica con la orden abierta
+│   ├── criticas.py           <- el cuaderno de criticas a los veredictos
 │   ├── referencias.py        <- la galeria de fotos de modelo
 │   ├── tipografia.py         <- mide y dibuja los textos de pantalla
 │   ├── tipos.py              <- los tipos que comparten los modulos
@@ -2019,6 +2302,9 @@ Analisis-afilado/
     │   ├── Sierra_Afilada/   <- un concepto = una carpeta de fotos
     │   ├── _papelera/        <- las fotos y conceptos borrados
     │   └── conceptos.json    <- cual cuenta como defecto y en que orden se muestran
+    ├── criticas/             <- EL CUADERNO DE CRITICAS
+    │   └── criticas.jsonl    <- una linea por vez que el operario dijo que un
+    │                            veredicto estaba mal, con lo que el programa decia
     ├── memoria/              <- la cache de la memoria y su acierto medido
     ├── referencia/
     │   └── microscopio/      <- la galeria de fotos de modelo (tecla f y m)
@@ -2068,6 +2354,7 @@ Conviene tenerlas claras antes de prometer nada.
 | **Una webcam 2D no mide profundidad** | No puede medir el desgaste **hacia adentro** (cuanto material se perdio en el eje vertical), ni la profundidad de una fisura, ni el radio del filo. Ve una silueta desde arriba: mide largo, ancho, area y angulo, nada mas. |
 | **Depende de que nada se mueva** | Si se corre la camara, se cambia la altura o se cambia la lampara, hay que recalibrar y probablemente reentrenar. |
 | **El modelo solo sabe lo que se le enseno** | Si aparece un tipo de herramienta que nunca vio, va a decir cualquier cosa. La respuesta es archivar esa foto en el concepto que corresponda (`a`, `r`, o CONCEPTOS con la `c`): la memoria la toma en el acto. En el modo deteccion, el ciclo de la seccion 6. |
+| **El cuaderno de criticas no entrena nada solo** | Una critica deja la foto en su concepto --y eso si entra al dataset y a la memoria-- pero el cuaderno `data/criticas/criticas.jsonl` es un registro: hoy **ningun programa del taller lo abre**. Lo lee quien va a entrenar, para saber en que se equivocaba el modelo viejo. |
 
 ### Camino de upgrade
 
@@ -2117,6 +2404,31 @@ la mas nueva arriba. Se elige la fila con el digito o el mouse y se entra con `E
 cargar una nueva, la `n`. Una orden ya **cerrada** no se reabre --su informe ya se entrego--
 pero se puede exportar con la `e`.
 
+**El programa dijo que un diente esta roto y no lo esta.**
+Boton **CRITICAR** (tecla `k`): se elige lo que el diente es de verdad y con eso pasan tres
+cosas de una vez --la foto va a ese concepto, el renglon del diente en la orden queda
+corregido y queda anotado en que se equivoco el programa--. El veredicto del diente siguiente
+ya tiene en cuenta esa foto, sin reentrenar nada. Ver
+[Cuando el veredicto esta mal](#cuando-el-veredicto-esta-mal-el-boton-criticar).
+
+**Critique un veredicto y el informe sigue diciendo lo de antes.**
+La critica corrige el renglon del diente **solo si la foto que estaba en pantalla era la de
+ese diente**. Si la sierra ya se movio al siguiente, la critica le ensena al programa pero no
+toca la orden, y el panel lo avisa antes de confirmar: `no cambia ningun renglon de la orden`.
+Para corregir ese diente hay que volver a ponerlo bajo el microscopio y criticar ahi.
+
+**Aprete CRITICAR y dice que no hay veredicto que criticar.**
+La pantalla no esta diciendo en que quedo la pieza: esta en `ESPERANDO`, `ENFOCANDO`, `SIN
+MODELO`, `SIN MEMORIA`, `NO ESTOY SEGURO` o `FALTAN FOTOS`. En los dos ultimos lo que hace
+falta es **archivar** una foto mas de ese concepto con `a`, `r` o el panel de CONCEPTOS, que
+es lo que la propia pantalla esta pidiendo.
+
+**No veo el boton CRITICAR en la pantalla.**
+Igual que ORDENES: con los nombres de concepto del taller y la pantalla congelada no entra en
+la barra. La tecla `k` sigue andando y queda escrita arriba a la izquierda:
+`teclas:  o ordenes   k criticar`. En la pantalla en vivo --que es donde el programa anota los
+dientes solo-- el boton si entra.
+
 **No veo el boton ORDENES en la pantalla.**
 Con nombres de concepto largos y la pantalla congelada no entra en la barra y no se dibuja.
 La tecla `o` sigue andando y queda **escrita arriba a la izquierda**: `teclas:  o ordenes`.
@@ -2148,10 +2460,22 @@ buscarlas donde dice la respuesta de arriba. Y si el borrado quedo a medias, apr
 vez sobre la misma fila **completa esa misma carpeta de papelera**, no abre otra.
 
 **La captura automatica no anota los dientes.**
-Hay que **apoyar cada diente 1,2 segundos**. Esta medido: con un segundo justo anota 8 de 15
-y con 1,2 s anota 14 de 15. Y si la mano tiembla hay que apoyar **mas tiempo**, no apretar
-mas fuerte. Despues de anotar hay que **mover la sierra**: la misma imagen no se anota dos
-veces.
+Primero mirar el renglon de arriba, al lado de la orden. Si dice `sierra completa - ya no se
+anota`, **no es una falla**: se terminaron los dientes que declaraba esa sierra y el programa
+freno a proposito. Hay que apretar **VOLVER A LA ORDEN** y ahi la `s` para pasar a la sierra
+siguiente, o **CERRAR ORDEN** si no queda ninguna.
+
+Si dice `mirando` o `confirmando: n de 5`, entonces si esta mirando y hay que **apoyar cada
+diente 1,2 segundos**. Esta medido: con un segundo justo anota 8 de 15 y con 1,2 s anota 14
+de 15. Y si la mano tiembla hay que apoyar **mas tiempo**, no apretar mas fuerte. Despues de
+anotar hay que **mover la sierra**: la misma imagen no se anota dos veces.
+
+**Cerre el programa con la cruz y no se cerro / los botones dejaron de andar.**
+Ya esta arreglado: la cruz cierra el programa y deja el informe de la orden escrito. Si
+seguis viendo eso, el `.exe` del taller es viejo --mira la fecha del archivo-- y hay que
+reemplazarlo por el nuevo. Antes, la cruz destruia la ventana, el programa la volvia a abrir
+sola en el cuadro siguiente y venia **muerta**: los botones quedaban dibujados y ninguno
+respondia. La salida en esa version era la `q`.
 
 **Dice `ModuleNotFoundError: No module named 'afilado'`.**
 El entorno no tiene registrada la carpeta `src\`. Se arregla corriendo `.\scripts\setup.ps1`

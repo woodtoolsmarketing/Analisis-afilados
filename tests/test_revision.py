@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 import pytest
 
-from afilado import revision
+from afilado import revision, tipografia
 from afilado.config import AppConfig
 from afilado.memoria import Juicio, Vecino
 from afilado.tipos import Veredicto
@@ -1056,3 +1056,300 @@ def test_en_modo_revision_los_botones_de_guardar_son_conceptos_de_verdad(
     assert "Dientes_rotos" in pantalla.botones
     assert "aprobada" not in pantalla.botones
     assert "rechazada" not in pantalla.botones
+
+
+# ------------------------------------------------ la sierra completa frena la pantalla
+
+def _texto_de_los_botones(cfg: AppConfig, estado, monkeypatch) -> dict:
+    """{texto del boton: (rect, tamano con que se ESCRIBIO)}, preguntandole al pincel.
+
+    El rect sale de Pantalla.botones, pero el tamano con que se dibuja el texto lo decide
+    la pasada de Pillow y no vuelve en ninguna lista: se le pregunta al pincel, que es el
+    que de verdad lo pone en pantalla.
+    """
+    from afilado import tipografia
+
+    escritos: dict = {}
+    original = tipografia.Pincel.texto
+
+    def espiar(self, texto, org, color, tamano, negrita=False):
+        escritos[texto] = tamano
+        return original(self, texto, org, color, tamano, negrita)
+
+    monkeypatch.setattr(tipografia.Pincel, "texto", espiar)
+    pantalla = revision.componer_simple(_imagen(), _imagen(), cfg, estado, 672)
+    return {
+        texto: (rect, escritos.get(texto))
+        for texto, rect in (
+            ("VOLVER A LA ORDEN", pantalla.botones.get("volver_a_la_orden")),
+            ("REVISAR", pantalla.botones.get("revisar")),
+            ("SALIR", pantalla.botones.get("salir")),
+            ("ORDENES", pantalla.botones.get("ordenes")),
+            ("CONCEPTOS", pantalla.botones.get("conceptos")),
+        ) if rect is not None
+    }
+
+
+def test_con_la_sierra_completa_la_pantalla_ofrece_volver_a_la_orden(
+    cfg: AppConfig,
+) -> None:
+    """LO QUE PIDIO EL TALLER: "hace un boton para poder volver a la orden".
+
+    Hasta ahora, cuando se terminaban los dientes de la sierra, la unica salida eran tres
+    teclas que nombraba un cartel que se borra a los segundos: 'o' para el historial, ENTER
+    para retomar la orden y recien ahi 's' para la sierra siguiente. El que no leia el
+    cartel a tiempo se quedaba delante de una pantalla que parecia andar.
+
+    Y ANOTAR DIENTE SE VA: con la sierra completa, anotar a mano no puede anotar nada
+    --Orden.anotar() devuelve None-- y un boton que no puede hacer su trabajo es lo mismo
+    que un boton que no hace nada.
+    """
+    estado = revision.EstadoRevision(
+        orden_resumen="ORDEN 1234   -   sierra 1 de 1   -   diente 7 de 7",
+        sierra_completa=True,
+    )
+
+    pantalla = revision.componer_simple(_imagen(), _imagen(), cfg, estado, 672)
+
+    assert "volver_a_la_orden" in pantalla.botones
+    assert "anotar" not in pantalla.botones
+    # REVISAR sigue estando: congelar no anota nada, y el operario puede querer archivar
+    # una foto mas para que la memoria aprenda.
+    assert "revisar" in pantalla.botones
+
+
+def test_sin_sierra_completa_la_pantalla_es_la_de_siempre(cfg: AppConfig) -> None:
+    """La contracara. Con dientes por revisar, el boton grande es REVISAR y el de anotar a
+    mano esta: si VOLVER A LA ORDEN apareciera siempre, le robaria el lugar a los dos
+    botones que el operario usa en cada diente."""
+    estado = revision.EstadoRevision(
+        orden_resumen="ORDEN 1234   -   sierra 1 de 1   -   diente 3 de 7",
+    )
+
+    pantalla = revision.componer_simple(_imagen(), _imagen(), cfg, estado, 672)
+
+    assert "volver_a_la_orden" not in pantalla.botones
+    assert "anotar" in pantalla.botones
+
+
+def test_sin_orden_abierta_no_se_ofrece_volver_a_ninguna_orden(cfg: AppConfig) -> None:
+    """Sin orden abierta no hay a donde volver, asi que el boton no va aunque el estado
+    viniera con la bandera puesta: un boton que lleva a una pantalla vacia --o peor, al
+    formulario de orden nueva-- es una promesa que el programa no cumple."""
+    estado = revision.EstadoRevision(orden_resumen="", sierra_completa=True)
+
+    pantalla = revision.componer_simple(_imagen(), _imagen(), cfg, estado, 672)
+
+    assert "volver_a_la_orden" not in pantalla.botones
+
+
+def test_con_la_sierra_completa_ningun_boton_se_monta_sobre_otro(
+    cfg: AppConfig, monkeypatch
+) -> None:
+    """EL BOTON NUEVO NO PUEDE EMPUJAR A LOS QUE YA ESTABAN. La barra tiene 1280 px y ya
+    estaba justa: medido, VOLVER A LA ORDEN ocupa 286 px en cuerpo 24 y REVISAR 132 en 21,
+    asi que la izquierda termina en x=448, y los de la derecha arrancan en x=827 (ORDENES)
+    y x=979 (CONCEPTOS). Si un dia alguien alarga el texto, esta prueba lo frena antes de
+    que el clic en SALIR caiga sobre otro boton.
+
+    Y DE PASO SE COMPRUEBA QUE CADA TEXTO SE ESCRIBE CON EL CUERPO CON QUE SE MIDIO SU
+    RECUADRO. La pasada de texto sacaba el cuerpo del NOMBRE del boton --24 si decia
+    REVISAR, 21 si no-- y con la sierra completa esos dos cuerpos se dan vuelta: REVISAR
+    pasa a 21 y VOLVER A LA ORDEN a 24. Con la regla vieja los dos quedaban escritos con el
+    cuerpo del otro, descentrados adentro de su propio recuadro.
+    """
+    from afilado import tipografia
+
+    estado = revision.EstadoRevision(
+        orden_resumen="ORDEN 1234   -   sierra 1 de 1   -   diente 7 de 7",
+        sierra_completa=True,
+    )
+
+    puestos = _texto_de_los_botones(cfg, estado, monkeypatch)
+
+    assert "VOLVER A LA ORDEN" in puestos, f"no se dibujo el boton: {list(puestos)}"
+    for texto, (rect, tamano) in puestos.items():
+        assert tamano is not None, f"{texto} tiene recuadro y no se escribio"
+        ancho, _ = tipografia.medir(texto, tamano, negrita=True)
+        # El recuadro es el texto mas el aire de los dos lados, ni mas ni menos: si el
+        # cuerpo con que se escribio no fuera el mismo con que se midio, esto no da.
+        assert rect[2] - rect[0] == ancho + 2 * revision._RELLENO_BOTON, texto
+
+    # Y ninguno pisa a ninguno.
+    cajas = sorted((rect for rect, _ in puestos.values()), key=lambda r: r[0])
+    for izquierda, derecha in zip(cajas, cajas[1:]):
+        assert izquierda[2] <= derecha[0], f"{izquierda} se monta sobre {derecha}"
+
+
+def test_un_cartel_que_no_entra_suelta_lo_de_atras_y_no_lo_de_adelante() -> None:
+    """UN CARTEL CORTADO NO SE LEE, Y SE CORTA POR LOS DOS LADOS: va centrado, asi que si
+    sobra ancho se pierde tambien la parte que si entraba.
+
+    El numero de orden lo teclea el operario y el formulario no le pone tope, asi que el
+    nombre del informe --que sale de ese numero-- puede ser largo. Medido en cuerpo 22
+    negrita contra los 1244 px que entran: con el numero de hoy del taller el cartel entero
+    mide 818 px, y con un numero de 39 caracteres llega a 1440.
+
+    Lo que se suelta es lo de ATRAS, que es lo menos importante. Lo de adelante --que la
+    sierra termino, que falta la foto de prueba-- no se suelta nunca: son las dos cosas que
+    el operario tiene que hacer.
+    """
+    largo = "informe en informe_OA_2026-11-17_Aserradero_Los_Cedros_SRL.txt"
+
+    corto = revision.cartel_que_entra(["SIERRA 1 COMPLETA", "", "informe en informe_123.txt"])
+    assert corto == "SIERRA 1 COMPLETA - informe en informe_123.txt"
+
+    apretado = revision.cartel_que_entra(
+        ["ORDEN COMPLETA - no queda ninguna sierra", "SIN FOTO DE PRUEBA", largo]
+    )
+    assert apretado == "ORDEN COMPLETA - no queda ninguna sierra - SIN FOTO DE PRUEBA"
+
+    # Y lo que queda entra de verdad, medido con la misma regla con que se dibuja.
+    for texto in (corto, apretado):
+        ancho, _ = tipografia.medir(texto, revision._CUERPO_CARTEL, negrita=True)
+        assert ancho <= revision._TOPE_CARTEL, texto
+
+    # El caso extremo: una sola parte que no entra igual se devuelve, porque soltarla
+    # dejaria la pantalla sin decir nada. Vale mas un cartel cortado que ninguno.
+    unica = revision.cartel_que_entra(["A" * 400])
+    assert unica == "A" * 400
+
+
+# ------------------------------------------------ el boton de criticar el veredicto
+
+
+def _un_diente(concepto: str = "rechazada", parecido: float = 0.76,
+               aprobado: bool = False) -> revision.DienteEnPantalla:
+    return revision.DienteEnPantalla(
+        caja=(0, 0, 640, 480), parecido=parecido, aprobado=aprobado,
+        concepto=concepto, elegido=True, entero=True,
+    )
+
+
+def test_con_un_veredicto_en_pantalla_hay_boton_para_criticarlo(cfg: AppConfig) -> None:
+    """Es lo que el taller pidio: poder decirle al programa que se equivoco."""
+    estado = revision.EstadoRevision(
+        orden_resumen="ORDEN 5113546   -   sierra 1 de 3   -   diente 10 de 24",
+        se_puede_criticar=True,
+        dientes=[_un_diente()],
+    )
+
+    pantalla = revision.componer_simple(_imagen(), _imagen(), cfg, estado, 672)
+
+    assert "criticar" in pantalla.botones
+
+
+def test_sin_veredicto_no_hay_boton_de_criticar(cfg: AppConfig) -> None:
+    """Un boton para discutir con quien no dijo nada no tiene con que llenar la critica:
+    quedaria un renglon en el cuaderno con la columna de 'que decia' vacia."""
+    estado = revision.EstadoRevision(se_puede_criticar=False, dientes=[_un_diente()])
+
+    pantalla = revision.componer_simple(_imagen(), _imagen(), cfg, estado, 672)
+
+    assert "criticar" not in pantalla.botones
+
+
+def test_el_cartel_manda_sobre_el_diente_que_haya_adentro(cfg: AppConfig) -> None:
+    """ESTO YA SE DIBUJO MAL UNA VEZ. Con un diente juzgado adentro del estado pero sin la
+    nitidez medida, la pantalla muestra ESPERANDO --el cartel se decide por prioridad, no
+    por los dientes-- y el boton de criticar aparecia igual. La critica habria quedado
+    anotada contra un veredicto que el operario no vio en ninguna parte."""
+    sin_nitidez = revision.EstadoRevision(dientes=[_un_diente()])
+    con_nitidez = revision.EstadoRevision(dientes=[_un_diente()], nitidez=280.0)
+
+    assert revision.estado_resultado(sin_nitidez, cfg)[0] == "ESPERANDO"
+    assert revision.cartel_del_veredicto(sin_nitidez, cfg) is None
+    assert revision.cartel_del_veredicto(con_nitidez, cfg) == "DESAPROBADO"
+
+
+@pytest.mark.parametrize("cartel", ["ESPERANDO", "ENFOCANDO", "SIN MODELO", "SIN MEMORIA",
+                                    "NO ESTOY SEGURO", "FALTAN FOTOS"])
+def test_los_carteles_que_no_son_veredicto_no_se_critican(cartel: str) -> None:
+    """Son los seis en los que la pantalla dice que NO esta opinando sobre la pieza. La
+    lista vive al lado de los carteles para que un cartel nuevo no se cuele como veredicto
+    sin que nadie lo decida."""
+    assert cartel in revision._CARTELES_SIN_VEREDICTO
+
+
+def test_el_boton_de_criticar_no_echa_al_de_conceptos(cfg: AppConfig) -> None:
+    """A dos de los cuatro conceptos del taller SOLO se llega por el panel de CONCEPTOS:
+    las teclas rapidas alcanzan al primer concepto sano y al primero de defecto. Si
+    CRITICAR se estirara hasta la derecha, CONCEPTOS --que pide lugar despues-- se caeria
+    de la barra sin que nada lo avise, y criticar tiene tecla mientras que esos dos
+    conceptos se quedarian sin camino."""
+    cfg.clases = ["Dientes_rotos", "Sierra_Nueva_TP", "Diente_sin_placa", "Sierra_Afilada"]
+    cfg.clases_defecto = ["Dientes_rotos", "Diente_sin_placa"]
+    estado = revision.EstadoRevision(
+        congelado=True,
+        se_puede_criticar=True,
+        dientes=[_un_diente(concepto="Dientes_rotos")],
+        botones_guardar=[
+            ("Sierra_Nueva_TP", "GUARDAR SIERRA_NUEVA_TP", False),
+            ("Dientes_rotos", "GUARDAR DIENTES_ROTOS", True),
+        ],
+    )
+
+    pantalla = revision.componer_simple(_imagen(), _imagen(), cfg, estado, 672)
+
+    # Con los nombres del taller la barra congelada ya esta llena: CRITICAR no entra, y es
+    # CRITICAR el que se cae, no CONCEPTOS.
+    assert "conceptos" in pantalla.botones
+    assert "criticar" not in pantalla.botones
+
+
+def test_el_boton_de_criticar_que_no_entra_queda_nombrado_con_su_tecla(
+    cfg: AppConfig, monkeypatch
+) -> None:
+    """Si no se dice en ningun lado, para el operario esa pantalla no existe."""
+    cfg.clases = ["Dientes_rotos", "Sierra_Nueva_TP", "Diente_sin_placa", "Sierra_Afilada"]
+    cfg.clases_defecto = ["Dientes_rotos", "Diente_sin_placa"]
+    estado = revision.EstadoRevision(
+        congelado=True,
+        se_puede_criticar=True,
+        dientes=[_un_diente(concepto="Dientes_rotos")],
+        botones_guardar=[
+            ("Sierra_Nueva_TP", "GUARDAR SIERRA_NUEVA_TP", False),
+            ("Dientes_rotos", "GUARDAR DIENTES_ROTOS", True),
+        ],
+    )
+
+    escritos: list[str] = []
+    original = tipografia.Pincel.texto
+
+    def espiar(self, texto, org, color, tamano, negrita=False):
+        escritos.append(texto)
+        return original(self, texto, org, color, tamano, negrita)
+
+    monkeypatch.setattr(tipografia.Pincel, "texto", espiar)
+    revision.componer_simple(_imagen(), _imagen(), cfg, estado, 672)
+
+    ayuda = [t for t in escritos if t.startswith("teclas:")]
+    assert ayuda, f"no se escribio el renglon de ayuda: {escritos}"
+    assert "k criticar" in ayuda[0]
+
+
+def test_sin_veredicto_la_tecla_de_criticar_no_se_nombra(cfg: AppConfig, monkeypatch) -> None:
+    """Nombrar la tecla cuando no hay nada que contradecir es prometer una pantalla que no
+    se va a abrir."""
+    cfg.clases = ["Dientes_rotos", "Sierra_Nueva_TP", "Diente_sin_placa", "Sierra_Afilada"]
+    cfg.clases_defecto = ["Dientes_rotos", "Diente_sin_placa"]
+    estado = revision.EstadoRevision(
+        congelado=True,
+        se_puede_criticar=False,
+        botones_guardar=[
+            ("Sierra_Nueva_TP", "GUARDAR SIERRA_NUEVA_TP", False),
+            ("Dientes_rotos", "GUARDAR DIENTES_ROTOS", True),
+        ],
+    )
+
+    escritos: list[str] = []
+    original = tipografia.Pincel.texto
+
+    def espiar(self, texto, org, color, tamano, negrita=False):
+        escritos.append(texto)
+        return original(self, texto, org, color, tamano, negrita)
+
+    monkeypatch.setattr(tipografia.Pincel, "texto", espiar)
+    revision.componer_simple(_imagen(), _imagen(), cfg, estado, 672)
+
+    assert not any("criticar" in t for t in escritos)

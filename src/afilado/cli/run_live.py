@@ -49,6 +49,7 @@ from ..conceptos import (
     sanear,
 )
 from ..config import AppConfig, cargar_config, raiz_repo, ruta_absoluta
+from ..criticas import Critica, Criticas
 from ..detector import crear_clasificador
 from ..memoria import Memoria
 from ..ordenes import Orden, Ordenes
@@ -68,6 +69,13 @@ _DESTINO_MODELO = "foto de modelo"
 
 # Donde quedan las ordenes de afilado y sus informes, al lado del programa.
 _DIR_ORDENES = "data/ordenes"
+
+# El cuaderno de criticas: cada vez que el operario dice que un veredicto esta mal, queda
+# un renglon ahi. Al lado de la coleccion y de las ordenes, no adentro de ninguna de las
+# dos: la foto de la critica entra a la coleccion --que es de donde sale el dataset-- y el
+# renglon de la orden queda corregido, pero el registro de que el programa se equivoco no
+# es ni una foto del dataset ni un dato de la orden. Ver afilado/criticas.py.
+_DIR_CRITICAS = "data/criticas"
 
 # Cuantos dientes se buscan en una imagen. Lo normal es uno; dos pasa seguido y tres a
 # veces. Mas que esto, en una foto de microscopio, es que algo se entendio mal: antes de
@@ -529,6 +537,166 @@ def _barra_de_la_sierra(orden) -> list[str]:
     return barra
 
 
+def _quien_lo_dijo(diente: revision.DienteEnPantalla) -> str:
+    """De donde salio el veredicto de ese diente, dicho como fue.
+
+    El informe es el papel con el que se contesta un reclamo, y antes decia "comparando
+    con la foto de modelo" en los tres casos: tambien cuando el numero lo habia puesto la
+    memoria contra las fotos archivadas, que es una comparacion distinta y contra otras
+    fotos.
+
+    ESTA EN UNA FUNCION SOLA porque lo usan dos cosas que tienen que decir lo mismo: el
+    renglon que va al informe (_resultado_del_diente) y la critica, que le muestra al
+    operario contra que esta discutiendo. Si cada una lo decidiera por su cuenta, el
+    cuaderno de criticas podria terminar diciendo que el veredicto lo dio la memoria
+    mientras el informe del mismo diente dice que lo dio una foto de modelo.
+    """
+    if diente.juicio is not None and diente.juicio.decidio:
+        return "la memoria"
+    if diente.concepto is not None:
+        return "la foto archivada mas parecida"
+    return "comparando con las fotos de modelo"
+
+
+def _lo_que_decia_la_pantalla(
+    estado: revision.EstadoRevision, cfg: AppConfig
+) -> Optional[Critica]:
+    """La critica a medio llenar: lo que la pantalla dice de la pieza. None si no dice nada.
+
+    None es lo que decide que el boton CRITICAR no este: no se puede contradecir a quien no
+    dijo nada. Son dos preguntas y las dos tienen que dar que si:
+
+      1) QUE LA PANTALLA ESTE MOSTRANDO UN VEREDICTO. Lo contesta revision, que es quien
+         pinta el cartel: con ESPERANDO, ENFOCANDO, SIN MODELO, SIN MEMORIA, NO ESTOY
+         SEGURO o FALTAN FOTOS no hay veredicto a la vista aunque adentro del estado haya
+         un diente juzgado. Ver revision.cartel_del_veredicto, que tiene la medicion.
+      2) QUE ALGUIEN HAYA NOMBRADO UN CONCEPTO. Es lo que llena la columna de "que decia"
+         del cuaderno, y sin eso la critica quedaria contra un veredicto en blanco.
+
+    LO QUE SE GUARDA ES LO QUE EL OPERARIO VIO: el cartel sale de la misma funcion que
+    pinta la palabra grande de la pantalla, no de una regla parecida.
+    """
+    cartel = revision.cartel_del_veredicto(estado, cfg)
+    if cartel is None:
+        return None
+    resultado = _resultado_del_diente(estado, cfg)
+    if resultado is not None:
+        diente = next((d for d in estado.dientes if d.elegido), estado.dientes[0])
+        return Critica(
+            decia=resultado.estado or "",
+            parecido=resultado.parecido,
+            cartel=cartel,
+            de_donde=_quien_lo_dijo(diente),
+        )
+    if estado.veredicto is not None:
+        # EL DIA QUE HAYA MODELO ENTRENADO. Hoy esta rama no corre en el taller --no hay
+        # .onnx y el veredicto lo da la memoria-- pero el dia que haya uno, el camino de
+        # arriba se queda sin dientes (mira el comentario de juicio_fresco en el bucle) y
+        # sin esto el boton de criticar desapareceria justo cuando empieza a haber un
+        # modelo al que criticarle algo, que es para lo que el taller lo pidio.
+        return Critica(
+            decia=estado.veredicto.clase,
+            parecido=float(estado.veredicto.confianza),
+            cartel=cartel,
+            de_donde="el modelo entrenado",
+        )
+    return None
+
+
+def _ruta_en_data(ruta: Path) -> str:
+    """Un archivo como se anota en el disco: relativo a la carpeta data y con barras /.
+
+    Es la misma convencion que la prueba de un diente (ver Ordenes.guardar_prueba) y por el
+    mismo motivo: la carpeta Afilado se copia de una PC a otra, y una ruta con
+    C:\\Users\\... adentro no sirve del otro lado. Relativa y COMPLETA, no el nombre pelado:
+    el nombre pelado es lo que dejo a las 14 fotos de las ordenes 123 y 1234 sin poder
+    encontrarse cuando el concepto donde estaban se borro.
+    """
+    try:
+        return ruta.resolve().relative_to(ruta_absoluta("data")).as_posix()
+    except (ValueError, OSError):
+        # Una instalacion con la coleccion en otro disco: queda la ruta entera, que es mas
+        # util que el nombre solo.
+        return ruta.as_posix()
+
+
+def _origen_de_la_correccion(critica: Critica) -> str:
+    """El 'de donde salio' del renglon corregido: queda dicho lo que el programa decia.
+
+    CORTO A PROPOSITO. El informe se imprime a 72 columnas y este texto va sangrado 11,
+    asi que lo que sobra se parte en el papel y donde caiga. Con el cartel y la fuente del
+    veredicto adentro daba 106 caracteres; asi queda en 63 con los nombres de concepto del
+    taller (74 con un nombre de los 24 que deja conceptos.LARGO_MAXIMO). Lo que no entra no
+    se pierde: el cuaderno de criticas lo guarda entero.
+    """
+    if not critica.decia:
+        return "lo corrigio el operario (el programa no nombraba un concepto)"
+    if critica.parecido is None:
+        return f"lo corrigio el operario (decia {critica.decia})"
+    return (
+        f"lo corrigio el operario (decia {critica.decia} al "
+        f"{critica.parecido * 100:.0f}%)"
+    )
+
+
+def _apuntar_al_diente(
+    critica: Critica, orden: Optional[Orden], automatica: CapturaAutomatica, imagen,
+    cual: Optional[tuple[int, int]] = None,
+) -> None:
+    """Deja escrito de que diente habla la critica, SOLO si la foto es ese diente.
+
+    COMO SE SABE QUE ES ESE DIENTE: son dos preguntas y las dos tienen que contestar.
+
+    1) LA FOTO ES LA DEL ULTIMO DIENTE ANOTADO? La contesta la captura automatica. Es la
+       misma pregunta que ya frena la tecla 'g' para que un diente no se anote dos veces, y
+       descansa en una medicion que ya estaba hecha: de los 91 pares de fotos DISTINTAS que
+       tenia la coleccion del taller, el par mas parecido daba 0.0855 y el corte esta en
+       0.07. Medida otra vez el 18/11/2026 con las 15 fotos de hoy --105 pares-- el mas
+       parecido da 0.1384 y NINGUNO cae por debajo del corte, asi que decir "si" sobre la
+       foto de otro diente pide dos fotos mas parecidas entre si que cualquier par que este
+       taller haya sacado.
+
+       Sin esta pregunta, la critica corregiria "el ultimo diente anotado" sea o no el que
+       el operario esta mirando: con el diente 9 anotado y la sierra ya movida al 10,
+       criticar el veredicto del 10 --que todavia no tiene renglon-- habria reescrito el
+       renglon del 9, que es un diente que nadie estaba discutiendo.
+
+    2) CUAL RENGLON ES EL DE ESTE RECUADRO? Es `cual`: el par (sierra, diente) que dejo
+       escrito el camino que lo anoto. Mira renglones_de_esta_foto en el bucle.
+
+       POR QUE NO ALCANZA CON "EL ULTIMO ANOTADO", que es como estaba: con dos dientes en la
+       misma foto hay dos renglones y la primera pregunta contesta "si" para los dos. MEDIDO
+       en el bucle con los recuadros encendidos, anotando los dos con la 'g' y criticando
+       despues el de la IZQUIERDA ('1' g '2' g '1' k 2 ENTER): el cuaderno quedaba con
+       diente=2 y el renglon 2 corregido a 'rechazada', igual que si se hubiera criticado el
+       de la derecha, mientras el renglon 1 --el diente que el operario estaba mirando--
+       seguia tal cual. Eso es el veredicto del operario escrito sobre un diente que nadie
+       estaba discutiendo, en el papel que contesta un reclamo.
+
+    SIN RENGLON NO SE APUNTA A NADA, y esta bien que sea asi: puede ser que ese recuadro no
+    tenga renglon --la sierra ya estaba completa cuando se archivo-- o que el renglon sea de
+    OTRA sierra, que es lo que pasa si la sierra se completo entre la anotacion y la
+    critica. Ahi la critica le ensena al programa, queda en el cuaderno y el informe sigue
+    como estaba; el cartel lo dice con "la orden no cambia".
+
+    Un diente SALTEADO no se apunta: nunca tuvo veredicto, asi que no hay nada que
+    contradecirle, y Orden.corregir() lo rechaza igual.
+    """
+    if orden is None or cual is None or not automatica.es_lo_ya_anotado(imagen):
+        return
+    sierra = orden.sierra()
+    de_la_sierra, del_diente = cual
+    if sierra is None or sierra.numero != de_la_sierra:
+        return
+    diente = next((d for d in sierra.revisados if d.numero == del_diente), None)
+    if diente is None or not diente.anotado or diente.salteado:
+        return
+    critica.orden = orden.numero
+    critica.sierra = sierra.numero
+    critica.diente = diente.numero
+    critica.prueba = diente.prueba
+
+
 def _resultado_del_diente(
     estado: revision.EstadoRevision, cfg: AppConfig, quien: str = "anotado solo"
 ) -> Optional[Resultado]:
@@ -545,14 +713,8 @@ def _resultado_del_diente(
     diente = next((d for d in estado.dientes if d.elegido), estado.dientes[0])
     if diente.aprobado is None and diente.concepto is None:
         return None
-    # DE DONDE SALIO EL NUMERO, dicho como fue. El informe es el papel con el que se
-    # contesta un reclamo, y antes decia "comparando con la foto de modelo" en los tres
-    # casos: tambien cuando el numero lo habia puesto la memoria contra las fotos
-    # archivadas, que es una comparacion distinta y contra otras fotos.
-    if diente.juicio is not None and diente.juicio.decidio:
-        origen = "la memoria"
-    elif diente.concepto is not None:
-        origen = "la foto archivada mas parecida"
+    origen = _quien_lo_dijo(diente)
+    if diente.juicio is None or not diente.juicio.decidio:
         # EL ESTADO Y EL RESULTADO DE ESTE RENGLON SALEN DE DOS CRITERIOS DISTINTOS, y en
         # el papel con el que se contesta un reclamo hay que decirlo: el estado es el
         # concepto de la foto archivada que mas se parecio, y el APROBADO/RECHAZADO sale de
@@ -560,14 +722,13 @@ def _resultado_del_diente(
         # --14 fotos en 'afilado', un solo concepto--: el renglon salia "afilado RECHAZADO
         # 32%" sin nada que lo explicara, y la leyenda del propio informe dice que 'estado'
         # es en que quedo cada diente.
-        if diente.aprobado is False and diente.concepto not in cfg.clases_defecto:
+        if (diente.concepto is not None and diente.aprobado is False
+                and diente.concepto not in cfg.clases_defecto):
             origen += (
                 f", que es de {diente.concepto}, pero al "
                 f"{(diente.parecido or 0.0) * 100:.0f}%: hace falta "
                 f"{float(cfg.interfaz.umbral_parecido) * 100:.0f}% para aprobar"
             )
-    else:
-        origen = "comparando con las fotos de modelo"
     return Resultado(
         estado=diente.concepto,
         parecido=diente.parecido,
@@ -1406,6 +1567,10 @@ def _ejecutar_clasificacion(cfg: AppConfig, args: argparse.Namespace) -> int:
     limpio: Optional[np.ndarray] = None
     veredicto: Optional[Veredicto] = None
 
+    # Si ya se vio la ventana abierta alguna vez: recien entonces un "no esta" vale como
+    # "la cerro el operario con la cruz". Mira _ventana_viva().
+    ventana_vista = False
+
     try:
         cv2.namedWindow(_VENTANA, cv2.WINDOW_NORMAL)
         while True:
@@ -1461,6 +1626,13 @@ def _ejecutar_clasificacion(cfg: AppConfig, args: argparse.Namespace) -> int:
 
             cv2.imshow(_VENTANA, anotado)
             tecla = cv2.waitKey(1) & 0xFF
+            # La cruz de arriba cierra igual que la 'q', y tampoco se le cree un "cerrada"
+            # antes de haberla visto abierta. Mira _ventana_viva().
+            if _ventana_viva(_VENTANA):
+                ventana_vista = True
+            elif ventana_vista:
+                _registro.info("cerraron la ventana con la cruz")
+                break
 
             if tecla in (ord("q"), _ESC):
                 break
@@ -1591,6 +1763,46 @@ def _ajustar_ventana(ventana: str, ancho: int, alto: int) -> None:
         _registro.debug("no se pudo redimensionar la ventana: %s", error)
 
 
+def _ventana_viva(ventana: str) -> bool:
+    """Si la ventana todavia existe. False es "la cerraron con la CRUZ de arriba".
+
+    LA CRUZ NO CERRABA EL PROGRAMA, y lo que hacia era peor que no hacer nada. Medido
+    mandandole a la ventana el mismo mensaje que le manda Windows cuando se aprieta la
+    cruz (WM_CLOSE), con la ventana armada igual que en el taller. SE MIDIO CON LOS DOS
+    OpenCV del proyecto, porque no son el mismo: 4.13.0 en el .venv de desarrollo y 4.14.0
+    en el .venv-taller, que es el que PyInstaller mete adentro del .exe. Los dos dan esto:
+
+        cuadro 18   se aprieta la cruz
+        cuadro 19   VISIBLE = 0.0   la ventana ya no existe
+        cuadro 20   VISIBLE = 1.0   el cv2.imshow del bucle LA VUELVE A ABRIR
+
+    O sea que la ventana reaparecia sola y el programa seguia corriendo. Y reaparecia
+    MUERTA: el callback del mouse se va con la ventana vieja, asi que los clics dejan de
+    llegar. Medido con clics sintetizados sobre la ventana: antes de la cruz llegaron, y
+    despues de que volviera a abrirse no llego ninguno. La pantalla se seguia dibujando,
+    con sus botones pintados, y ninguno respondia.
+
+    MINIMIZAR NO ES CERRAR, y habia que comprobarlo antes de usar esto: si minimizar
+    diera lo mismo, el programa se cerraria solo cada vez que el operario mira otra cosa.
+    Medido en la misma ventana y con los dos OpenCV, leyendo despues de cada operacion y
+    antes del imshow siguiente: minimizada 1.0, tapada 1.0, escondida con
+    ShowWindow(SW_HIDE) 1.0, restaurada 1.0. El 0.0 aparece solo cuando la ventana se
+    destruye de verdad.
+
+    SE PREGUNTA DESPUES DEL waitKey Y ANTES DEL imshow: es el unico momento en que el 0.0
+    se puede ver, porque el imshow siguiente la reabre y vuelve a dar 1.0.
+
+    Y EL BUCLE NO LE CREE UN "NO" ANTES DE HABER VISTO UN "SI": si en alguna maquina este
+    backend contestara que no hay ventana aunque la haya, el programa se cerraria solo al
+    arrancar y el taller se quedaria sin programa. Mira la guarda del bucle.
+    """
+    try:
+        return cv2.getWindowProperty(ventana, cv2.WND_PROP_VISIBLE) >= 1
+    except cv2.error:
+        # Sin ventana no hay nada que preguntar.
+        return False
+
+
 def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
     """Modo revision: el operario encuadra, aprieta REVISAR, y recien ahi se juzga.
 
@@ -1655,7 +1867,8 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
         )
     _registro.info(
         "espacio o clic en REVISAR congela | a/r guardan la pieza | "
-        "c abre los conceptos | f agrega foto de modelo | m cambia de modelo | q sale"
+        "o abre las ordenes | v vuelve a la orden abierta | c abre los conceptos | "
+        "f agrega foto de modelo | m cambia de modelo | q o la cruz de arriba salen"
     )
 
     # Las ordenes de afilado. Se retoma la que haya quedado abierta: el taller corta a
@@ -1664,6 +1877,11 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
     ordenes = Ordenes(_DIR_ORDENES)
     if ordenes.abierta is not None:
         _registro.info("se retoma la %s", ordenes.abierta.resumen())
+
+    # El cuaderno de criticas. No se lee al arrancar --nada de la pantalla depende de lo
+    # que haya adentro-- y solo se le agrega al final cuando el operario critica un
+    # veredicto.
+    cuaderno = Criticas(_DIR_CRITICAS)
 
     # La memoria: lo que el programa aprendio de las fotos ya archivadas. Se pone al dia
     # antes de empezar, leyendo del disco solo lo que haya cambiado.
@@ -1694,6 +1912,9 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
     codigo_salida = 0
     nulos_seguidos = 0
     ventana_ajustada = False
+    # Si ya se vio la ventana abierta alguna vez: recien entonces un "no esta" vale como
+    # "la cerro el operario con la cruz". Mira _ventana_viva().
+    ventana_vista = False
     estado = revision.EstadoRevision()
     # Se cuenta UNA vez al arrancar y despues de cada guardado, no en cada frame: son
     # lecturas de disco y el bucle corre a 17 fps.
@@ -1740,7 +1961,15 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
             # de mas arriba, el indice apuntaria a otro y el siguiente BORRAR se llevaria
             # puesto al que no era.
             anterior = pan.concepto_elegido.nombre if pan.concepto_elegido else None
-            pan.conceptos = _lista_para_panel(conceptos, galeria)
+            # CRITICANDO, LA GALERIA DE MODELOS NO ESTA EN LA LISTA: mira el comentario de
+            # donde se abre el panel. Si refrescar() la volviera a meter --y refrescar()
+            # corre cada vez que se crea un concepto desde ahi-- la lista cambiaria sola
+            # debajo de la mano del operario y "era una foto de modelo" seria una respuesta
+            # posible a la pregunta de que es el diente.
+            pan.conceptos = (
+                conceptos.listar() if pan.critica is not None
+                else _lista_para_panel(conceptos, galeria)
+            )
             pan.elegido = next(
                 (i for i, c in enumerate(pan.conceptos) if c.nombre == anterior), 0
             )
@@ -1752,6 +1981,57 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
 
     def diente_elegido() -> Optional[revision.DienteEnPantalla]:
         return next((d for d in estado.dientes if d.elegido), None)
+
+    # QUE RECUADROS DE ESTA MISMA FOTO YA TIENEN RENGLON.
+    #
+    # EL FRENO DE LA CAPTURA AUTOMATICA NO ALCANZA SOLO. Reconoce "este diente ya lo anote"
+    # por la huella del CUADRO ENTERO --mira CapturaAutomatica.ya_anotado()-- y con eso basta
+    # mientras la pantalla muestre UN diente, que es el taller de hoy: ahi la foto ES el
+    # diente. Con dos dientes en la misma foto no alcanza, porque la huella no sabe de que
+    # recuadro se habla: archivar el de la derecha despues del de la izquierda son DOS
+    # dientes de verdad sobre la MISMA imagen, y preguntarle al cuadro entero contestaba "ya
+    # se anoto" y se comia el segundo renglon. Medido con los recuadros encendidos y la foto
+    # de dos dientes, apretando '1' 'a' '2' 'r': 1 revisado en vez de 2.
+    #
+    # Y NO SIRVE ACOTAR EL FRENO A "UN SOLO DIENTE A LA VISTA", que era lo barato: asi la 'g'
+    # se queda SIN freno con varios dientes, y eso INVENTA dientes, que en este taller es lo
+    # peor que puede pasar. Medido con esa version y dos dientes a la vista, cinco 'g' sobre
+    # el MISMO recuadro: 5 renglones, los 5 en el mismo segundo, uno solo mirado.
+    #
+    # Asi que queda escrito CUAL recuadro se anoto, y la pregunta pasa a ser la unica que
+    # importa: el diente que el operario esta apuntando, ya tiene renglon? Con los recuadros
+    # apagados (interfaz.recuadros_de_diente: false) hay un diente solo y esto es siempre el
+    # recuadro 0, o sea que en el taller de hoy se comporta igual que preguntarle al cuadro
+    # entero.
+    #
+    # Y DE CADA RECUADRO SE GUARDA CUAL RENGLON ES: el par (numero de sierra, numero de
+    # diente). Es lo que le permite a una critica corregir el renglon de ESTE diente y no el
+    # del ultimo que se anoto --mira _apuntar_al_diente(), que tiene la medicion de lo que
+    # pasaba antes. None cuando no quedo renglon ninguno, que es la sierra ya completa: el
+    # recuadro igual queda gastado, porque la foto se archivo y no hay diente que anotar.
+    renglones_de_esta_foto: dict[int, Optional[tuple[int, int]]] = {}
+
+    def cual_recuadro() -> int:
+        """Cual de los dientes de la pantalla esta marcado. 0 si ninguno lo esta.
+
+        El 0 de atajo es el mismo que usa _resultado_del_diente() cuando nadie eligio: el
+        renglon y el freno tienen que hablar del mismo diente.
+        """
+        return next((n for n, d in enumerate(estado.dientes) if d.elegido), 0)
+
+    def anoto_este_recuadro(otro_cuadro: bool, orden=None, diente=None) -> None:
+        """Deja escrito que el diente apuntado ya tiene renglon, y CUAL renglon es.
+
+        `otro_cuadro` dice si la foto es distinta de la del ultimo diente anotado: ahi la
+        libreta arranca de nuevo, porque los recuadros de la foto anterior no son estos.
+        """
+        if otro_cuadro:
+            renglones_de_esta_foto.clear()
+        sierra = orden.sierra() if orden is not None else None
+        renglones_de_esta_foto[cual_recuadro()] = (
+            (sierra.numero, diente.numero)
+            if sierra is not None and diente is not None else None
+        )
 
     def recorte_a_archivar(imagen: np.ndarray) -> np.ndarray:
         """Lo que se guarda es EL DIENTE, no la foto entera.
@@ -1831,6 +2111,121 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
             return "", "no se pudo guardar la foto de prueba"
         return ruta, ""
 
+    def criticar(destino: str, imagen: np.ndarray) -> str:
+        """Anota que el veredicto estaba mal y devuelve el cartel para la pantalla.
+
+        Una critica hace TRES cosas, y las tres pueden fallar por separado:
+
+        1) LA FOTO VA AL CONCEPTO QUE DIJO EL OPERARIO. Es lo unico que llega al modelo:
+           data/coleccion/<concepto> es de donde scripts/construir_clasificacion.py arma el
+           dataset que entrena afilado.cli.train, y es tambien lo que la memoria compara en
+           el acto. Pasa por el MISMO filtro que archivar a mano --camara congelada, imagen
+           movida, foto repetida-- porque una foto mal etiquetada no se nota: entra al
+           dataset y el modelo sale raro meses despues.
+        2) EL RENGLON DEL DIENTE QUEDA CORREGIDO, si la foto en la mano es el diente que se
+           acaba de anotar. Ver _apuntar_al_diente(): si no lo es, no se toca la orden.
+        3) QUEDA EN EL CUADERNO lo que el programa decia y lo que el operario dice.
+
+        LA CRITICA SE ANOTA AUNQUE LA FOTO NO ENTRE, y esto es a proposito: el operario miro
+        el diente de verdad y lo que dice vale igual que si la foto estuviera enfocada.
+        Negarse a anotar la critica por una foto movida dejaria en el informe --el papel que
+        contesta un reclamo-- un veredicto que el taller ya dijo que esta mal. Lo que no se
+        hace es meter esa foto al dataset, y el cartel lo dice.
+        """
+        critica = pan.critica if pan is not None else None
+        if critica is None:
+            # No se llega: el panel manda por aca solo con una critica en curso.
+            _registro.error("se quiso criticar sin critica en curso")
+            return ""
+        if destino == critica.decia:
+            # ESTAR DE ACUERDO NO ES UNA CRITICA, y anotarla como tal haria dos danos: el
+            # cuaderno quedaria con renglones donde lo que decia el programa y lo que dice
+            # el operario son la misma palabra --ruido justo en el archivo que sirve para
+            # medir si el modelo nuevo arreglo lo que el viejo erraba-- y, peor, corregir
+            # el diente a lo mismo que ya decia le BORRARIA el parecido al renglon, que es
+            # un numero medido que hoy esta en el papel del reclamo. Para sumar una foto
+            # mas a un concepto que el programa acerto ya esta GUARDAR.
+            _registro.info("critica descartada: el operario eligio lo mismo que decia")
+            return revision.cartel_que_entra([
+                "ESO ES LO MISMO QUE DECIA EL PROGRAMA",
+                "para sumar la foto a ese concepto use GUARDAR",
+            ])
+        critica.es = destino
+        recorte = recorte_a_archivar(imagen)
+        motivo = motivo_para_no_archivar(camara, recorte, cfg, almacen)
+        nombre_foto = ""
+        if motivo is None:
+            try:
+                ruta = almacen.guardar(recorte, destino)
+            except (OSError, ValueError) as error:
+                _registro.error("la critica no pudo escribir la foto: %s", error)
+                critica.sin_foto = "no se pudo escribir la foto"
+            else:
+                nombre_foto = ruta.name
+                critica.foto = _ruta_en_data(ruta)
+                estado.capturas = almacen.total_guardados
+                _registro.info(
+                    "la critica archivo la foto en '%s': %s", destino, ruta.name
+                )
+        else:
+            critica.sin_foto = motivo
+            _registro.warning("la critica no archiva la foto: %s", motivo)
+
+        orden = ordenes.abierta
+        corregido = None
+        if critica.diente and orden is not None:
+            corregido = orden.corregir(
+                critica.diente,
+                estado=destino,
+                aprobado=destino not in cfg.clases_defecto,
+                origen=_origen_de_la_correccion(critica),
+                foto=nombre_foto,
+            )
+            if corregido is not None:
+                critica.corrigio_la_orden = ordenes.guardar() is not None
+                actualizar_orden()
+            else:
+                # Entre apretar CRITICAR y elegir el concepto, ese diente dejo de poder
+                # corregirse. No deberia pasar --con el panel abierto la camara no se lee y
+                # nada mas anota-- pero si pasa, el cartel tiene que decirlo en vez de dar
+                # por corregido un renglon que sigue diciendo lo de antes.
+                _registro.warning(
+                    "la critica no pudo corregir el diente %s de la orden %s",
+                    critica.diente, orden.numero,
+                )
+
+        anotada = cuaderno.anotar(critica)
+
+        # EL CARTEL PONE PRIMERO LO QUE FALLO. cartel_que_entra() va soltando las partes
+        # del final hasta que el texto entra en la pantalla, asi que lo que no puede
+        # perderse va adelante: que la foto no entro al dataset, que el informe no se
+        # guardo o que la critica no quedo escrita. Lo que se puede perder es la
+        # confirmacion, que es la parte que el operario ya sabe porque acaba de apretarla.
+        partes: list[str] = []
+        if anotada is None:
+            partes.append("LA CRITICA NO SE PUDO ANOTAR - revise el disco")
+        if critica.sin_foto:
+            partes.append(f"LA FOTO NO ENTRO: {critica.sin_foto}")
+        if corregido is not None and not critica.corrigio_la_orden:
+            partes.append(_NO_SE_GUARDO)
+        if not partes:
+            partes.append(f"CRITICA ANOTADA: era {destino}")
+        elif anotada is not None:
+            partes.append(f"la critica quedo anotada: era {destino}")
+        if critica.corrigio_la_orden:
+            partes.append(f"diente {critica.diente} corregido")
+        elif not critica.diente:
+            # NO SE PROMETE UN INFORME CORREGIDO QUE NO SE CORRIGIO. Sin diente apuntado la
+            # critica le ensena al programa y nada mas; el informe sigue como estaba y el
+            # operario tiene que poder leerlo en el momento, no descubrirlo en el reclamo.
+            partes.append("la orden no cambia")
+        if critica.foto:
+            # Con la foto adentro la memoria ya la tiene en cuenta: el refresco cuesta
+            # (118 ms con 15 fotos, 1554 ms con 121) y se paga aca, con el cartel ya armado.
+            refrescar()
+            miniaturas.olvidar()
+        return revision.cartel_que_entra(partes)
+
     def archivar(destino: str, imagen: np.ndarray) -> str:
         """Manda la foto al destino elegido y devuelve el mensaje para la pantalla."""
         if destino == _DESTINO_MODELO:
@@ -1875,12 +2270,83 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
         refrescar()
         miniaturas.olvidar()
 
-        # Con una orden abierta, archivar un diente tambien lo ANOTA: el conteo avanza y
-        # queda en el informe. Lo que vale como estado es lo que dijo el operario --el
-        # archivo donde lo puso-- y lo que opinaba el programa queda al lado, para que un
-        # reclamo pueda ver las dos cosas.
+        # Con una orden abierta, archivar un diente tambien lo ANOTA --el conteo avanza y
+        # queda en el informe-- salvo que ese diente YA tenga renglon, que es la guarda de
+        # aca abajo. Lo que vale como estado es lo que dijo el operario --el archivo donde
+        # lo puso-- y lo que opinaba el programa queda al lado, para que un reclamo pueda
+        # ver las dos cosas.
         orden = ordenes.abierta
         if orden is not None:
+            mismo_cuadro = automatica.es_lo_ya_anotado(completa)
+            if mismo_cuadro and cual_recuadro() in renglones_de_esta_foto:
+                # ESTE DIENTE YA TIENE RENGLON: LA FOTO SE ARCHIVA Y NO SE ANOTA NADA.
+                # orden.anotar() escribe el PROXIMO diente sin anotar, asi que con el
+                # diente 9 ya anotado --por la captura automatica, o a mano con la 'g'--
+                # apretar GUARDAR sobre esa MISMA foto escribia un diente 10 con el estado
+                # que el operario dijo del 9. Es la misma puerta que Orden.corregir() ya le
+                # cerro a la critica; por este camino seguia abierta.
+                #
+                # MEDIDO EN EL BUCLE DE VERDAD, sierra de 6 dientes y la pieza quieta
+                # (tests/test_bucle_revision.py, el mismo arnes): dejando que la captura
+                # automatica anote el diente 1 y apretando DESPUES una sola 'r' sobre la
+                # misma imagen, la orden quedaba con 2 revisados --el 1 "anotado solo" y un
+                # 2 "lo archivo el operario"-- y las dos fotos de prueba distaban 0.0014
+                # con la firma de automatico.huella(), o sea LA MISMA FOTO: el corte de "es
+                # otro diente" esta en 0.07. Con esta guarda quedan 1 revisado y la foto
+                # igual en el dataset. (Dos 'r' seguidas no hacian falta taparlas: ahi la
+                # segunda foto es repetida y motivo_para_no_archivar la frena antes, medido
+                # 1 revisado con la pieza quieta y 1 con la imagen congelada.)
+                #
+                # NO SE PREGUNTA SOLO POR LA FOTO, SINO POR EL RECUADRO: mira
+                # renglones_de_esta_foto, que tiene el por que y las mediciones. Con un
+                # diente a la vista --el taller de hoy-- es lo mismo; con dos, archivar el
+                # de la derecha despues del de la izquierda sigue anotando los dos.
+                #
+                # LA FOTO SE ARCHIVA SIEMPRE Y ESO NO SE DISCUTE: archivar es ensenarle a
+                # la memoria y meter la foto al dataset, que no tiene nada que ver con el
+                # conteo de la orden. Lo unico que se saca es el renglon.
+                #
+                # Y SE DICE QUE EL RENGLON NO CAMBIO. El operario acaba de decir "mala"
+                # sobre un diente cuyo renglon dice otra cosa: callarselo deja el informe
+                # contradiciendo al taller hasta el dia del reclamo. CRITICAR es el camino
+                # que SI corrige ese renglon --mira _apuntar_al_diente(), que apunta con
+                # esta misma pregunta-- y se nombra solo cuando el boton esta en pantalla y
+                # cuando el renglon dice algo DISTINTO de lo que se acaba de archivar:
+                # ofrecerlo para cambiar un veredicto que ya coincide manda al operario a
+                # un boton que le contesta "ESO ES LO MISMO QUE DECIA EL PROGRAMA".
+                sierra = orden.sierra()
+                anotado = sierra.ultimo_anotado() if sierra is not None else None
+                contradice = (
+                    anotado is not None
+                    and not anotado.salteado
+                    and anotado.estado != destino
+                )
+                _registro.info(
+                    "la foto entro a '%s' pero no se anoto: es el diente %s, que ya"
+                    " tenia renglon",
+                    destino, anotado.numero if anotado is not None else "?",
+                )
+                if estado.sierra_completa:
+                    # CON LA SIERRA COMPLETA EL CARTEL ES OTRO, y no es un adorno: lo que el
+                    # operario tiene que hacer es ir a la orden --el boton grande ya cambio a
+                    # VOLVER A LA ORDEN-- y no discutir un veredicto. MEDIDO: sobre una
+                    # sierra de un diente ya anotado, la 'r' sobre la misma foto contestaba
+                    # "ESTA SIERRA YA ESTA COMPLETA - apriete VOLVER A LA ORDEN" antes de
+                    # esta guarda, y con la guarda puesta ese cartel se perdia. Entra: 667 px
+                    # la cabeza y 921 px las dos partes, contra los 1244 que caben.
+                    return revision.cartel_que_entra([
+                        "ESTA SIERRA YA ESTA COMPLETA - apriete VOLVER A LA ORDEN",
+                        "la foto se guardo igual",
+                    ])
+                # Medido con tipografia.medir en cuerpo 22 negrita contra los 1244 px que
+                # entran: la cabeza sola 535 px y las dos partes juntas 1006 px, asi que
+                # entran las dos. Va igual por cartel_que_entra(), que es quien sabe soltar
+                # la de atras el dia que la cabeza crezca.
+                return revision.cartel_que_entra([
+                    "ESTE DIENTE YA SE ANOTO - la foto se guardo igual",
+                    "para cambiar el veredicto apriete CRITICAR"
+                    if contradice and estado.se_puede_criticar else "",
+                ])
             elegido = diente_elegido()
             juicio = elegido.juicio if elegido is not None else estado.juicio
             opinion = ""
@@ -1937,18 +2403,18 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
             # programa un segundo despues. Se le pasa la foto COMPLETA y no el recorte,
             # porque la huella del freno se toma sobre el cuadro entero.
             automatica.ya_anotado(completa)
+            anoto_este_recuadro(otro_cuadro=not mismo_cuadro, orden=orden, diente=diente)
             if guardado is None:
                 # La FOTO si se guardo --eso ya esta en disco-- pero el renglon de la
                 # orden no, y es lo que hay que decir: lo otro el operario lo da por hecho.
                 mensaje = _NO_SE_GUARDO
             elif diente is None:
-                # LA 'o' NO PASA A LA SIGUIENTE SIERRA: abre el HISTORIAL. Pasar de
-                # sierra son tres teclas, y el cartel las dice en el orden en que se
-                # aprietan: 'o' abre el historial con la orden en curso ya elegida, ENTER la
-                # retoma y entra a su pantalla, y ahi la 's' es SIGUIENTE SIERRA. Comprobado
-                # apretandolas con el manejador de teclas de verdad.
-                mensaje = ("ESTA SIERRA YA ESTA COMPLETA - para la que sigue: "
-                           "'o', ENTER y 's'")
+                # LA FOTO SE ARCHIVO IGUAL --archivar una foto es ensenarle a la memoria y
+                # no tiene nada que ver con la orden-- pero el diente no se anoto, porque
+                # no queda ninguno. Antes esto nombraba tres teclas en orden ('o', ENTER y
+                # 's'); ahora la pantalla tiene el boton, que esta a la vista y no se borra
+                # con el cartel.
+                mensaje = "ESTA SIERRA YA ESTA COMPLETA - apriete VOLVER A LA ORDEN"
             else:
                 sierra = orden.sierra()
                 mensaje = (
@@ -1961,6 +2427,15 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
                 # tampoco se guardo manda el otro cartel: ahi no hay renglon ni prueba.
                 if falta_prueba:
                     mensaje += " - SIN FOTO DE PRUEBA"
+                # Y SI ESE DIENTE ERA EL ULTIMO, el cartel pasa a ser el de la sierra
+                # terminada: ahi se escribe el informe y la pantalla cambia el boton. El
+                # "DIENTE 24 de 24" se pierde, y esta bien que se pierda: la barra de
+                # dientes ya lo muestra entero y lo que el operario necesita leer es que
+                # tiene que ir a la orden. EL AVISO DE LA PRUEBA NO SE PIERDE: es del
+                # diente que se acaba de anotar y es lo que falta el dia del reclamo.
+                terminada = sierra_recien_terminada(falta_prueba)
+                if terminada:
+                    mensaje = terminada
         return mensaje
 
     recortes_modelo: dict = {}
@@ -2046,12 +2521,86 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
         return recortes_modelo[clave]
 
     def actualizar_orden() -> None:
-        """Pone en la pantalla en que diente va la orden, si hay una abierta."""
+        """Pone en la pantalla en que diente va la orden, si hay una abierta.
+
+        Y SI LA SIERRA YA ESTA COMPLETA, que es lo que FRENA el programa. Se contesta aca
+        --en un solo lugar-- porque la pantalla y la captura automatica tienen que estar de
+        acuerdo: si una dijera "completa" y la otra no, o la pantalla ofreceria volver a la
+        orden mientras el programa sigue tirando dientes, o al reves. Se llama al arrancar,
+        despues de cada diente anotado y al volver del panel, que son los tres momentos en
+        que esto puede cambiar.
+        """
         orden = ordenes.abierta
         estado.orden_resumen = orden.resumen() if orden is not None else ""
         estado.barra_dientes = _barra_de_la_sierra(orden)
+        sierra = orden.sierra() if orden is not None else None
+        estado.sierra_completa = sierra is not None and sierra.completa
         if pan is not None:
             pan.orden = orden
+
+    def guardar_la_orden() -> str:
+        """Deja la informacion de la orden en el papel, no solo en el .json. Devuelve que paso.
+
+        EL .json SE GUARDA DIENTE POR DIENTE --eso ya estaba-- pero el .json no es la
+        informacion de la orden para nadie que no sea el programa. Lo que se lee, se
+        imprime y contesta un reclamo es el informe: el .txt que se entrega y el .csv que se
+        abre en Excel. Y esos dos SOLO salian cuando alguien apretaba la 'i' o cerraba la
+        orden a mano: medido con una sierra terminada entera, la carpeta de la orden quedo
+        con el .json al dia y NINGUN informe. O sea que la sierra estaba revisada y el papel
+        no existia.
+
+        Ahora, ademas de al cerrar la orden, se escriben solos en los otros dos momentos en
+        que la orden deja de moverse: cuando se termina la sierra y cuando se cierra el
+        programa --por SALIR, por la 'q' o por la cruz de arriba--. Cuesta 2.7 ms medidos
+        sobre una orden de 3 dientes, asi que no se nota ni al salir ni entre dos dientes.
+
+        PISA EL INFORME ANTERIOR, a proposito: es el mismo numero de orden y lo que vale es
+        el ultimo. Y no CIERRA la orden: cerrar es una decision del operario --le pone la
+        fecha de cierre y ya no se retoma-- y una sierra terminada no es una orden
+        terminada, que puede tener varias sierras.
+        """
+        orden = ordenes.abierta
+        if orden is None:
+            return ""
+        texto, planilla = ordenes.escribir_informe()
+        if texto is None:
+            # QUE NO SALIO SE DICE. Callarlo deja al operario creyendo que el papel esta
+            # hecho, que es justo lo que se descubre el dia del reclamo.
+            return "NO SE PUDO GUARDAR EL INFORME - revise el disco"
+        if planilla is None:
+            return f"informe en {texto.name}, la planilla NO"
+        return f"informe en {texto.name}"
+
+    def sierra_recien_terminada(falta_prueba: str = "") -> str:
+        """El cartel de cuando se acaba de completar la sierra, con el informe ya escrito.
+
+        Se llama DESPUES de actualizar_orden(), que es quien contesta si la sierra quedo
+        completa. Devuelve "" si todavia quedan dientes.
+
+        EL NUMERO DE ORDEN NO VA EN EL CARTEL: ya esta en el renglon de arriba, que es el
+        que dice en que orden y en que sierra se esta. Y el numero lo teclea el operario sin
+        tope de largo, asi que meterlo aca era quedarse sin lugar justo cuando hay tres
+        cosas que decir. Mira revision.cartel_que_entra(), que tiene la medicion.
+        """
+        if not estado.sierra_completa:
+            return ""
+        orden = ordenes.abierta
+        sierra = orden.sierra() if orden is not None else None
+        if orden is not None and orden.completa:
+            # Toda la orden, no una sierra: es la unica forma de que el operario sepa que no
+            # le queda ninguna sierra por pasar y que lo que sigue es cerrar la orden.
+            cabeza = "ORDEN COMPLETA"
+        elif sierra is not None:
+            cabeza = f"SIERRA {sierra.numero} COMPLETA"
+        else:
+            cabeza = "SIERRA COMPLETA"
+        # EN ORDEN DE IMPORTANCIA: lo que el operario tiene que hacer primero, y el nombre
+        # del archivo al final, que es lo unico que se puede soltar si no entra.
+        return revision.cartel_que_entra([
+            cabeza,
+            "SIN FOTO DE PRUEBA" if falta_prueba else "",
+            guardar_la_orden(),
+        ])
 
     estado.botones_guardar = _destinos_rapidos(cfg)
     actualizar_orden()
@@ -2209,6 +2758,12 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
                         estado.juicio = estado.dientes[0].juicio
                         if estado.dientes[0].parecido is not None:
                             estado.parecido = estado.dientes[0].parecido
+            # SI HAY VEREDICTO QUE CRITICAR. Se pregunta en CADA cuadro y no solo cuando el
+            # analisis corre, porque el boton tiene que desaparecer en cuanto la pantalla
+            # deja de opinar --la pieza se saca, la camara pierde el foco-- y no quedarse
+            # dibujado ofreciendo discutir un veredicto que ya no esta. Es la MISMA funcion
+            # que arma la critica, asi que el boton no puede aparecer sin nada que anotar.
+            estado.se_puede_criticar = _lo_que_decia_la_pantalla(estado, cfg) is not None
             # LA CAPTURA AUTOMATICA. Con una orden abierta y la imagen en vivo, el
             # programa mira cinco fotos por segundo, las juzga, las tira, y cuando varias
             # seguidas dan lo mismo anota ese diente y pasa al siguiente. El operario
@@ -2224,8 +2779,23 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
             #     las mismas, desenfocadas   sigma 1.0: pasa 1 de 14; sigma 2.0: ninguna
             #
             # O sea que la puerta la cruzan todas las buenas y ninguna movida.
+            #
+            # Y FRENA CUANDO LA SIERRA ESTA COMPLETA. Sin esa guarda el programa seguia
+            # mirando, confirmando y tirando: anotar() devuelve None con la sierra completa
+            # y el .json se guardaba igual, en cada racha que cerraba.
+            #
+            # MEDIDO EN EL BUCLE DE VERDAD con una sierra de DOS dientes y una camara que
+            # pasa un diente cada 0.40 s, 150 cuadros: con la guarda el .json se escribe 2
+            # veces --una por diente-- y sin ella 10. O sea 8 escrituras al vacio, 8 dientes
+            # que el operario paso y que no quedaron en ninguna parte. Y replicando el
+            # camino con 6 fotos reales del taller sobre una sierra de 3: 3 anotados y 3
+            # perdidos. Lo unico que lo avisaba era un cartel que se borra a los segundos.
+            #
+            # Ahora se frena, se escribe el informe y la pantalla cambia el boton grande por
+            # VOLVER A LA ORDEN, que no se borra. Ver tests/test_bucle_revision.py.
             if (ordenes.abierta is not None and not estado.congelado and pan is None
                     and not estado.esperando_foco and juicio_fresco
+                    and not estado.sierra_completa
                     and not getattr(camara, "congelada", False)
                     and cfg.interfaz.segundos_entre_fotos > 0):
                 confirmado = automatica.mirar(
@@ -2252,13 +2822,21 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
                     )
                     sin_guardar = ordenes.guardar() is None
                     actualizar_orden()
+                    # ESTE RECUADRO YA TIENE RENGLON, y la 'g' y el GUARDAR tienen que
+                    # enterarse: sin esto, el operario que no esta de acuerdo con lo que
+                    # anoto el programa apretaba GUARDAR sobre la misma foto y se escribia
+                    # un diente de mas. Va con otro_cuadro=True porque mirar() solo
+                    # confirma sobre un diente que NO es el ya anotado --mientras lo sea
+                    # devuelve None-- asi que llegar aca es siempre otra foto.
+                    anoto_este_recuadro(otro_cuadro=True, orden=orden, diente=anotado)
                     if sin_guardar:
                         estado.mensaje = _NO_SE_GUARDO
                     elif anotado is None:
-                        # 'o' abre el historial, ENTER retoma la orden y ahi la 's' es
-                        # SIGUIENTE SIERRA. La 'o' sola no cambia de sierra.
-                        estado.mensaje = ("SIERRA COMPLETA - para la que sigue: "
-                                          "'o', ENTER y 's'")
+                        # POR ACA NO SE LLEGA con la guarda de arriba puesta: una sierra
+                        # completa no entra a este bloque. Queda igual, porque anotar()
+                        # tambien devuelve None con una orden SIN sierras --un .json tocado
+                        # a mano-- y ahi el operario tiene que leer algo.
+                        estado.mensaje = "NO HAY DIENTE QUE ANOTAR - revise la orden"
                     else:
                         sierra = orden.sierra()
                         cuantos = sierra.dientes if sierra is not None else 0
@@ -2268,7 +2846,19 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
                         )
                         if falta_prueba:
                             estado.mensaje += " - SIN FOTO DE PRUEBA"
+                        # Si ese era el ultimo diente: se escribe el informe y el cartel lo
+                        # dice. El aviso de la prueba se conserva, que es del diente que se
+                        # acaba de anotar.
+                        terminada = sierra_recien_terminada(falta_prueba)
+                        if terminada:
+                            estado.mensaje = terminada
                     expira_mensaje = time.monotonic() + _SEGUNDOS_MENSAJE
+            elif estado.sierra_completa and not estado.congelado and pan is None:
+                # LA PANTALLA NO PUEDE SEGUIR DICIENDO "mirando" CUANDO YA NO MIRA. Este
+                # renglon va al lado de la orden, arriba, y es donde el operario se fija si
+                # tiene que esperar un segundo mas o mover la pieza: dejarlo en blanco --o
+                # peor, en "mirando"-- es decirle que siga pasando dientes.
+                estado.progreso_automatico = "sierra completa - ya no se anota"
             else:
                 estado.progreso_automatico = ""
 
@@ -2289,6 +2879,22 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
                 ventana_ajustada = True
 
             tecla = cv2.waitKey(30) & 0xFF
+            # LA CRUZ DE ARRIBA TAMBIEN CIERRA EL PROGRAMA. Se pregunta justo aca --despues
+            # del waitKey y antes del imshow de la vuelta siguiente-- porque es el unico
+            # momento en que se puede ver: el imshow la vuelve a abrir. Mira
+            # _ventana_viva(), que tiene la medicion. Se sale por el mismo camino que SALIR,
+            # asi que la orden queda guardada igual.
+            #
+            # PRIMERO HAY QUE HABERLA VISTO ABIERTA. Si en alguna maquina el backend de GUI
+            # contestara que no hay ventana aunque la haya, esto cerraria el programa en el
+            # primer cuadro y el taller se quedaria sin nada, sin que el operario pueda
+            # hacer nada al respecto. Con la guarda, lo peor que puede pasar es que la cruz
+            # siga sin cerrar --como hasta ahora-- y eso queda en el registro.
+            if _ventana_viva(_VENTANA):
+                ventana_vista = True
+            elif ventana_vista:
+                _registro.info("cerraron la ventana con la cruz")
+                break
             accion: Optional[str] = None
             while clics:
                 x, y = clics.pop(0)
@@ -2299,10 +2905,29 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
             # Con el panel abierto las teclas son suyas: adentro se escriben nombres de
             # conceptos, y ahi la 'q' es una letra, no la orden de salir del programa.
             if pan is not None:
+                # EL MISMO BOTON DEL PANEL HACE DOS COSAS DISTINTAS segun como se entro.
+                # Entrando por CONCEPTOS, elegir un concepto ARCHIVA la foto ahi y anota el
+                # diente que sigue; entrando por CRITICAR, elegir un concepto dice que el
+                # programa se equivoco y CORRIGE el renglon que ya estaba escrito. Por el
+                # camino de archivar, una critica se habria llevado un numero de diente de
+                # mas: orden.anotar() escribe el proximo diente sin anotar, asi que
+                # contradecir el veredicto del diente 9 dejaba el 9 como estaba y escribia
+                # un diente 10 que nadie miro. Ver Orden.corregir().
+                #
+                # MEDIDO en el bucle de verdad, cambiando corregir() por anotar() en una
+                # orden con UN diente anotado solo y una critica: la orden terminaba con 2
+                # revisados en vez de 1, y el segundo renglon era un diente que nadie
+                # miro, contado como revisado en el informe. Ver
+                # tests/test_bucle_revision.py::test_criticar_corrige_el_diente_y_no_gasta_uno_nuevo.
+                def destino_elegido(destino: str) -> str:
+                    foto = pan.pendiente if pan.pendiente is not None else a_mostrar
+                    if pan.critica is not None:
+                        return criticar(destino, foto)
+                    return archivar(destino, foto)
+
                 sigue, mensaje = _atender_panel(
                     accion, tecla, pan, conceptos, galeria, miniaturas,
-                    lambda destino: archivar(destino, pan.pendiente
-                                             if pan.pendiente is not None else a_mostrar),
+                    destino_elegido,
                     refrescar,
                     ordenes,
                 )
@@ -2334,6 +2959,22 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
                 accion = "conceptos"
             elif tecla == ord("o"):
                 accion = "ordenes"
+            elif tecla == ord("v"):
+                # La 'v' de VOLVER A LA ORDEN. Todo boton de esta pantalla tiene su tecla:
+                # si un dia el mouse de la PC del taller falla, el programa se sigue usando.
+                # La 'v' estaba libre --las ocupadas son a, r, q, c, f, g, m, o, 1..9,
+                # espacio, ENTER y ESC-- y va a la orden ABIERTA, no al historial: eso es la
+                # 'o'. Sin orden abierta no hay a donde volver y lo dice.
+                accion = "volver_a_la_orden"
+            elif tecla == ord("k"):
+                # LA 'k' DE CRITICAR. La 'c' ya es CONCEPTOS y la 'r' GUARDAR MALA, asi que
+                # de las letras de la palabra no quedaba ninguna libre; la 'k' se lee "ca",
+                # que es como termina critiCAR, y estaba sin usar (las tomadas son a, r, q,
+                # c, f, g, m, o, v, 1..9, espacio, ENTER y ESC). Todo boton de esta pantalla
+                # tiene su tecla: en la pantalla congelada del taller el boton no entra en
+                # la barra --los nombres de concepto son largos-- y la tecla es el unico
+                # camino, por eso queda escrita en el renglon de ayuda.
+                accion = "criticar"
             elif tecla == ord("g"):
                 accion = "anotar"
             elif tecla in _TECLAS_DIGITO and len(estado.dientes) > 1:
@@ -2357,6 +2998,10 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
                 # que anotar dice "este diente ya lo mire" y llena el informe. El taller
                 # pidio poder hacer lo segundo sin lo primero.
                 orden = ordenes.abierta
+                # La misma pregunta que al archivar, y por los mismos motivos: mira
+                # renglones_de_esta_foto. Se guarda aparte porque despues hace falta saber
+                # si este cuadro es el de antes o es otro.
+                mismo_cuadro = automatica.es_lo_ya_anotado(a_mostrar)
                 if orden is None:
                     # LA 'o' NO ABRE UNA ORDEN: abre el historial, y ahi hay dos
                     # caminos distintos. ENTER retoma la orden elegida --y solo si no esta
@@ -2366,14 +3011,21 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
                     # cualquiera de los dos.
                     estado.mensaje = ("NO HAY ORDEN ABIERTA - apreta 'o': ahi se retoma "
                                       "una o se carga con 'n'")
-                elif automatica.es_lo_ya_anotado(a_mostrar):
-                    # LA MISMA FOTO NO SE ANOTA DOS VECES. El freno es por "la imagen no
+                elif mismo_cuadro and cual_recuadro() in renglones_de_esta_foto:
+                    # EL MISMO DIENTE NO SE ANOTA DOS VECES. El freno es por "la imagen no
                     # cambio" y no por "ya apretaste g": con la sierra en la mano cada
                     # cuadro es distinto y hay que poder anotar diente tras diente, pero
                     # con la imagen congelada --o con la pieza apoyada sin tocar-- la foto
                     # es la misma y ese diente ya esta contado. Medido en el bucle con una
                     # foto real del taller congelada y diez 'g': diez renglones, los diez
                     # con el mismo parecido y el mismo instante.
+                    #
+                    # Y SE PREGUNTA POR EL RECUADRO, NO SOLO POR LA FOTO. Con dos dientes a
+                    # la vista, la 'g' en uno y la 'g' en el otro son dos dientes de verdad
+                    # sobre la misma imagen: preguntando solo por la foto, el segundo no se
+                    # anotaba --medido, 1 revisado en vez de 2-- y preguntando solo con
+                    # varios dientes, cinco 'g' sobre el MISMO recuadro dejaban 5 renglones
+                    # en el mismo segundo. Mira renglones_de_esta_foto.
                     estado.mensaje = "ESTE DIENTE YA SE ANOTO - mueva la sierra"
                 else:
                     # EL ORIGEN DICE DE DONDE SALIO EL VEREDICTO, no quien apreto la
@@ -2419,13 +3071,19 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
                     # automatica tiene que frenarse sobre el. Con reiniciar() sola --que
                     # solo olvida la racha-- un segundo despues lo anotaba otra vez.
                     automatica.ya_anotado(vivo)
+                    anoto_este_recuadro(
+                        otro_cuadro=not mismo_cuadro, orden=orden, diente=anotado
+                    )
                     if sin_guardar:
                         estado.mensaje = _NO_SE_GUARDO
                     elif anotado is None:
-                        # 'o' abre el historial, ENTER retoma la orden y ahi la 's' es
-                        # SIGUIENTE SIERRA. La 'o' sola no cambia de sierra.
-                        estado.mensaje = ("SIERRA COMPLETA - para la que sigue: "
-                                          "'o', ENTER y 's'")
+                        # La 'g' sigue andando con la sierra completa aunque el boton
+                        # ANOTAR DIENTE ya no este, y no tiene donde anotar. Antes esto
+                        # nombraba tres teclas en orden ('o', ENTER y 's'); ahora la
+                        # pantalla tiene el boton, que esta a la vista y no se borra.
+                        estado.mensaje = (
+                            "ESTA SIERRA YA ESTA COMPLETA - apriete VOLVER A LA ORDEN"
+                        )
                     else:
                         sierra = orden.sierra()
                         estado.mensaje = (
@@ -2435,16 +3093,57 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
                         )
                         if falta_prueba:
                             estado.mensaje += " - SIN FOTO DE PRUEBA"
+                        # Si ese era el ultimo diente de la sierra: se escribe el informe y
+                        # el cartel lo dice. Igual que en los otros dos caminos que anotan.
+                        terminada = sierra_recien_terminada(falta_prueba)
+                        if terminada:
+                            estado.mensaje = terminada
                 expira_mensaje = time.monotonic() + _SEGUNDOS_MENSAJE
                 continue
 
             # "ordenes" es el boton nuevo de la barra de abajo y la tecla 'o'; "orden" se
             # deja aceptado porque es el nombre que tenia la accion hasta ahora y hace lo
             # mismo: las dos abren el historial.
-            if accion in ("conceptos", "orden", "ordenes"):
+            if accion in ("conceptos", "orden", "ordenes", "volver_a_la_orden",
+                          "criticar"):
+                critica_en_curso: Optional[Critica] = None
+                if accion == "criticar":
+                    critica_en_curso = _lo_que_decia_la_pantalla(estado, cfg)
+                    if critica_en_curso is None:
+                        # EL BOTON NO ESTA CUANDO NO HAY VEREDICTO, pero la tecla 'k' se
+                        # aprieta igual. Abrir la lista de conceptos ahi seria peor que no
+                        # hacer nada: el operario elegiria un concepto creyendo que esta
+                        # contradiciendo algo, y en el cuaderno quedaria una critica con la
+                        # columna de lo que el programa decia vacia.
+                        estado.mensaje = (
+                            "NO HAY VEREDICTO QUE CRITICAR - espere el cartel de la pieza"
+                        )
+                        expira_mensaje = time.monotonic() + _SEGUNDOS_MENSAJE
+                        continue
+                    _apuntar_al_diente(
+                        critica_en_curso, ordenes.abierta, automatica, a_mostrar,
+                        renglones_de_esta_foto.get(cual_recuadro()),
+                    )
+                if accion == "volver_a_la_orden" and ordenes.abierta is None:
+                    # El BOTON no aparece sin orden abierta, pero la tecla 'v' se puede
+                    # apretar igual, y ahi no hay ninguna orden a la que volver. Caer en el
+                    # formulario de orden nueva seria peor que no hacer nada: el operario
+                    # queria mirar una orden y termina cargando una.
+                    estado.mensaje = "NO HAY ORDEN ABIERTA - apriete ORDENES"
+                    expira_mensaje = time.monotonic() + _SEGUNDOS_MENSAJE
+                    continue
                 pan = panel.EstadoPanel(
-                    conceptos=_lista_para_panel(conceptos, galeria),
+                    # CRITICANDO, LA GALERIA DE MODELOS NO VA EN LA LISTA. Es un destino
+                    # posible para una foto --por eso esta cuando se entra por CONCEPTOS--
+                    # pero no es una respuesta a "que es este diente": "foto de modelo" no
+                    # dice si el filo esta sano, y elegirla dejaria esa palabra como estado
+                    # del diente en el informe y como respuesta del operario en el cuaderno.
+                    conceptos=(
+                        conceptos.listar() if critica_en_curso is not None
+                        else _lista_para_panel(conceptos, galeria)
+                    ),
                     pendiente=a_mostrar.copy(),
+                    critica=critica_en_curso,
                     resumen=estado.resumen_memoria,
                     aciertos=(
                         memoria.autoevaluacion().por_concepto if memoria is not None else {}
@@ -2464,6 +3163,17 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
                     # _dibujar_ordenes, que es el que dibuja de verdad.
                     filas_por_pagina=panel.filas_de_ordenes(alto_lienzo),
                 )
+                if critica_en_curso is not None:
+                    # ARRANCA PARADO EN UN CONCEPTO QUE NO SEA EL QUE SE ESTA CRITICANDO.
+                    # La lista arranca en el primero, que en el taller es justo
+                    # Dientes_rotos --el que mas veredictos da-- asi que el ENTER de
+                    # siempre caia sobre la misma palabra que el programa acababa de decir,
+                    # que no es una critica. Si no hay otro, queda donde estaba.
+                    pan.elegido = next(
+                        (i for i, c in enumerate(pan.conceptos)
+                         if c.nombre != critica_en_curso.decia),
+                        0,
+                    )
                 automatica.reiniciar()
                 if accion in ("orden", "ordenes"):
                     # LA 'o' Y EL BOTON ORDENES ABREN EL HISTORIAL, no el formulario. Antes
@@ -2473,6 +3183,18 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
                     # habia que abrir el Explorador. De aca se entra a una con ENTER o se
                     # carga una nueva con 'n'.
                     _abrir_historial(pan, ordenes)
+                elif accion == "volver_a_la_orden":
+                    # VA DERECHO A LA ORDEN ABIERTA, sin pasar por el historial. Esa es toda
+                    # la diferencia con ORDENES: el historial es para buscar una orden
+                    # cualquiera --la del reclamo de la semana pasada-- y esto es para volver
+                    # a LA que se esta haciendo. Antes eran tres pasos ('o', elegir la fila
+                    # con ENTER, y recien ahi la pantalla de la orden) y el operario con la
+                    # sierra en la mano los hacia veinte veces por dia. pan.orden ya quedo
+                    # puesto arriba con ordenes.abierta, y cargando_orden en False es lo que
+                    # distingue "mostrame el avance" de "cargame una orden nueva".
+                    pan.modo, pan.cargando_orden, pan.aviso = (
+                        panel.MODO_ORDEN, False, None,
+                    )
                 continue
 
             if accion == "revisar":
@@ -2540,6 +3262,21 @@ def _ejecutar_revision(cfg: AppConfig, args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         _registro.info("interrumpido por el operario")
     finally:
+        # AL CERRAR EL PROGRAMA, LA ORDEN QUEDA GUARDADA. En el finally a proposito: vale
+        # igual si se salio por SALIR, por la 'q', por la cruz de arriba, por Ctrl-C o
+        # porque algo exploto. El .json ya estaba al dia --se guarda diente por diente--
+        # pero el informe no se escribia nunca solo, asi que una sierra revisada se podia
+        # quedar sin el papel que la respalda. Cuesta 2.7 ms medidos.
+        #
+        # ENVUELTO EN try: lo que se esta haciendo aca es cerrar. Si el disco falla justo
+        # ahora, eso tiene que quedar en el registro y no tapar el motivo por el que el
+        # programa estaba saliendo.
+        try:
+            dicho = guardar_la_orden()
+            if dicho:
+                _registro.info("al cerrar, la orden quedo con %s", dicho)
+        except Exception:                                   # noqa: BLE001
+            _registro.exception("no se pudo guardar el informe al cerrar")
         camara.cerrar()
         cv2.destroyAllWindows()
         cv2.waitKey(1)
@@ -2686,6 +3423,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     limpio: Optional[np.ndarray] = None
     resultado: Optional[ResultadoFrame] = None
 
+    # Si ya se vio la ventana abierta alguna vez: recien entonces un "no esta" vale como
+    # "la cerro el operario con la cruz". Mira _ventana_viva().
+    ventana_vista = False
+
     try:
         cv2.namedWindow(_VENTANA, cv2.WINDOW_NORMAL)
         while True:
@@ -2746,6 +3487,13 @@ def main(argv: Optional[list[str]] = None) -> int:
 
             cv2.imshow(_VENTANA, anotado)
             tecla = cv2.waitKey(1) & 0xFF
+            # La cruz de arriba cierra igual que la 'q', y tampoco se le cree un "cerrada"
+            # antes de haberla visto abierta. Mira _ventana_viva().
+            if _ventana_viva(_VENTANA):
+                ventana_vista = True
+            elif ventana_vista:
+                _registro.info("cerraron la ventana con la cruz")
+                break
 
             if tecla in (ord("q"), _ESC):
                 break

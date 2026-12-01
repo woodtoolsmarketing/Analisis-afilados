@@ -195,6 +195,118 @@ def test_el_resumen_dice_donde_esta_parado() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Corregir un diente ya anotado: lo que hace una critica del operario
+# ---------------------------------------------------------------------------
+
+
+def _con_un_diente_anotado(dientes: int = 3) -> Orden:
+    orden = _orden(sierras=1, dientes=dientes)
+    orden.anotar(
+        estado="Dientes_rotos", parecido=0.76, aprobado=False,
+        origen="la memoria, anotado solo", prueba="pruebas/1234/s01_d001.jpg",
+    )
+    return orden
+
+
+def test_corregir_no_gasta_un_diente_nuevo() -> None:
+    """ES TODO EL MOTIVO DE QUE corregir() EXISTA. Por el camino de anotar(), contradecir
+    el veredicto del diente 1 dejaba el 1 como estaba y escribia un diente 2 que nadie
+    miro, con el estado que el operario dijo del 1. Ese 2 entra al informe de un reclamo
+    como revisado: inventar un diente es peor que perderlo."""
+    orden = _con_un_diente_anotado()
+
+    corregido = orden.corregir(1, estado="Sierra_Afilada", aprobado=True, origen="x")
+
+    assert corregido is not None and corregido.numero == 1
+    assert orden.sierras[0].cuantos_revisados == 1
+    assert orden.diente().numero == 2            # el proximo sigue siendo el 2
+
+
+def test_corregir_deja_el_estado_nuevo_y_borra_el_parecido() -> None:
+    """El porcentaje era cuanto se parecia al concepto ANTERIOR, y el informe dice que esa
+    columna es cuanto se parecio al estado que figura al lado: dejarlo seria poner un
+    numero que nadie midio sobre el estado nuevo."""
+    orden = _con_un_diente_anotado()
+
+    orden.corregir(
+        1, estado="Sierra_Afilada", aprobado=True,
+        origen="lo corrigio el operario (decia Dientes_rotos al 76%)",
+    )
+
+    diente = orden.sierras[0].revisados[0]
+    assert (diente.estado, diente.aprobado, diente.parecido) == ("Sierra_Afilada", True, None)
+    assert "lo corrigio el operario" in diente.origen
+    assert "Dientes_rotos" in diente.origen      # lo que el programa decia no se pierde
+
+
+def test_corregir_no_toca_ni_el_instante_ni_la_prueba() -> None:
+    """El instante es cuando se miro el diente y sigue siendo ese; la prueba es la foto que
+    respalda lo que se vio y es la misma foto. Lo que cambia es en que quedo."""
+    orden = _con_un_diente_anotado()
+    diente = orden.sierras[0].revisados[0]
+    antes = (diente.instante, diente.prueba)
+
+    orden.corregir(1, estado="Sierra_Afilada", aprobado=True, origen="x")
+
+    assert (diente.instante, diente.prueba) == antes
+
+
+def test_corregir_un_diente_que_nadie_anoto_no_hace_nada() -> None:
+    """Sin renglon no hay veredicto que contradecir, y escribirlo aca seria anotar un
+    diente que nunca se miro por la puerta de atras."""
+    orden = _con_un_diente_anotado()
+
+    assert orden.corregir(3, estado="Sierra_Afilada", aprobado=True, origen="x") is None
+    assert orden.sierras[0].cuantos_revisados == 1
+
+
+def test_un_diente_salteado_no_se_corrige() -> None:
+    """Un salteado nunca tuvo veredicto --el operario lo paso de largo a proposito-- asi
+    que no hay nada que contradecirle, y pisarlo perderia el motivo del salteo."""
+    orden = _orden(sierras=1, dientes=3)
+    orden.saltear("no se pudo apoyar")
+
+    assert orden.corregir(1, estado="Sierra_Afilada", aprobado=True, origen="x") is None
+    assert orden.sierras[0].revisados[0].nota == "no se pudo apoyar"
+
+
+def test_corregir_fuera_de_rango_o_con_basura_no_revienta() -> None:
+    """El numero puede venir de un .json tocado a mano; el programa no se puede cerrar."""
+    orden = _con_un_diente_anotado()
+
+    for numero in (0, 99, -1, "cuatro", None):
+        assert orden.corregir(numero, estado="x", aprobado=True, origen="y") is None
+
+
+def test_el_ultimo_anotado_es_el_ultimo_con_renglon() -> None:
+    """Es el diente del que habla una critica. Se busca de atras para adelante: con un
+    hueco en el medio --una orden que llega a medio revisar-- 'el anterior al proximo' y
+    'el ultimo anotado' no son el mismo diente."""
+    orden = _orden(sierras=1, dientes=4)
+    assert orden.sierras[0].ultimo_anotado() is None
+
+    orden.anotar(estado="afilado", aprobado=True)
+    orden.anotar(estado="afilado", aprobado=True)
+
+    assert orden.sierras[0].ultimo_anotado().numero == 2
+
+
+def test_el_informe_dice_que_un_renglon_se_corrigio() -> None:
+    """El papel que contesta un reclamo tiene que mostrar las dos cosas: en que quedo el
+    diente y que el programa decia otra cosa. La leyenda del informe lo explica."""
+    orden = _con_un_diente_anotado()
+    orden.corregir(
+        1, estado="Sierra_Afilada", aprobado=True,
+        origen="lo corrigio el operario (decia Dientes_rotos al 76%)",
+    )
+
+    informe = orden.informe()
+
+    assert "lo corrigio el operario (decia Dientes_rotos al 76%)" in informe
+    assert "CORRIGIO" in informe                  # la leyenda que explica el tercer caso
+
+
+# ---------------------------------------------------------------------------
 # El informe
 # ---------------------------------------------------------------------------
 

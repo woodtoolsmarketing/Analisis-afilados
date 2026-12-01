@@ -26,7 +26,7 @@ import cv2
 import numpy as np
 import pytest
 
-from afilado import panel
+from afilado import panel, tipografia
 from afilado.cli import run_live
 from afilado.conceptos import Concepto, Conceptos
 from afilado.ordenes import Orden, Ordenes, Resumen
@@ -2422,3 +2422,101 @@ def test_la_fila_dice_cuantas_fotos_le_faltan_al_concepto_para_decidir() -> None
     # Sin minimo --no se sabe cual es-- la fila no inventa nada.
     sin_minimo = panel.EstadoPanel(conceptos=[flaco], aciertos={})
     assert panel._texto_aciertos(sin_minimo, flaco) == "2 fotos"
+
+
+# ---------------------------------------------------------------------------
+# La misma lista, entrando por CRITICAR: otra pregunta y otras consecuencias
+# ---------------------------------------------------------------------------
+
+
+def _lista_con_critica(critica=None, **extra) -> panel.EstadoPanel:
+    """El panel de conceptos tal como lo abre el boton CRITICAR, con una foto en la mano."""
+    from afilado.criticas import Critica
+
+    if critica is None:
+        critica = Critica(
+            decia="Dientes_rotos", parecido=0.76, cartel="DESAPROBADO",
+            de_donde="la memoria", orden="5113546", sierra=1, diente=9,
+        )
+    conceptos = [
+        Concepto(nombre="Dientes_rotos", carpeta=Path("x"), fotos=8, defecto=True),
+        Concepto(nombre="Sierra_Afilada", carpeta=Path("y"), fotos=3, defecto=False),
+    ]
+    return panel.EstadoPanel(
+        conceptos=conceptos, pendiente=np.full((80, 120, 3), 90, np.uint8),
+        critica=critica, **extra,
+    )
+
+
+def test_la_pantalla_de_la_critica_dice_contra_que_se_esta_eligiendo() -> None:
+    """El que lea el cuaderno despues va a creer que el operario vio ese cartel, asi que el
+    operario tiene que haberlo visto: la lista pelada de conceptos no lo muestra."""
+    textos = _textos(_lista_con_critica())
+
+    assert any("CRITICAR EL VEREDICTO" in t for t in textos)
+    assert any("DESAPROBADO" in t and "Dientes_rotos" in t and "76%" in t for t in textos)
+
+
+def test_la_pantalla_de_la_critica_dice_que_diente_va_a_corregir() -> None:
+    """Son dos cosas distintas y el operario tiene que saber cual esta haciendo: con diente
+    apuntado, esto cambia el renglon del papel que contesta un reclamo."""
+    textos = _textos(_lista_con_critica())
+
+    assert any("CORRIGE EL RENGLON" in t for t in textos)
+    assert any("diente 9 de la sierra 1" in t for t in textos)
+    assert any("orden 5113546" in t for t in textos)
+
+
+def test_sin_diente_la_pantalla_avisa_que_la_orden_no_cambia() -> None:
+    """Prometer un informe corregido que no se corrigio dejaria al taller creyendo que
+    arreglo un papel que sigue diciendo lo de antes."""
+    from afilado.criticas import Critica
+
+    textos = _textos(_lista_con_critica(
+        Critica(decia="Dientes_rotos", parecido=0.76, cartel="DESAPROBADO",
+                de_donde="la memoria")
+    ))
+
+    assert any("no cambia ningun renglon" in t for t in textos)
+    assert not any("CORRIGE EL RENGLON" in t for t in textos)
+
+
+def test_el_boton_de_la_critica_no_dice_lo_mismo_que_el_de_guardar() -> None:
+    """Son dos botones en el mismo lugar de la pantalla y uno de los dos cambia el informe
+    de la orden: si dijeran lo mismo, la mano aprendida no distinguiria."""
+    con_critica = _textos(_lista_con_critica())
+    sin_critica = _textos(panel.EstadoPanel(
+        conceptos=[Concepto(nombre="Dientes_rotos", carpeta=Path("x"), fotos=8)],
+        pendiente=np.full((80, 120, 3), 90, np.uint8),
+    ))
+
+    assert "ES ESTO" in con_critica and "GUARDAR ACA" not in con_critica
+    assert "GUARDAR ACA" in sin_critica and "ES ESTO" not in sin_critica
+    # Y la tecla se nombra por lo que hace en cada pantalla.
+    assert any("ENTER es esto" in t for t in con_critica)
+    assert any("ENTER guardar aca" in t for t in sin_critica)
+
+
+def test_el_boton_de_la_critica_tiene_la_misma_clave_que_el_de_guardar() -> None:
+    """run_live resuelve las dos por 'guardar_aqui' y decide ahi cual de las dos cosas
+    hace. Si la clave cambiara, el ENTER de la critica no haria nada."""
+    pantalla = panel.componer(_lista_con_critica(), _ALTO_TALLER)
+
+    assert "guardar_aqui" in pantalla.botones
+
+
+def test_un_veredicto_largo_no_se_sale_de_la_pantalla() -> None:
+    """El nombre de concepto lo escribe el operario --hasta 24 letras-- y el cartel mas el
+    porcentaje mas de donde salio se suman: cortado con '..' se lee que esta cortado, y
+    pasado del lienzo lo que queda a la vista puede ser otro veredicto."""
+    from afilado.criticas import Critica
+
+    estado = _lista_con_critica(Critica(
+        decia="D" * 24, parecido=0.76, cartel="DESAPROBADO",
+        de_donde="la foto archivada mas parecida", orden="A" * 40, sierra=9, diente=99,
+    ))
+    lineas, _etiquetas, _botones = _dibujar(estado)
+
+    for texto, posicion, _color, tamano, negrita in lineas:
+        ancho, _alto = tipografia.medir(texto, tamano, negrita=negrita)
+        assert posicion[0] + ancho <= panel.ANCHO_LIENZO, texto

@@ -127,6 +127,22 @@ class EstadoRevision:
     # Que esta haciendo la captura automatica, para que el operario sepa si tiene que
     # esperar o mover la pieza.
     progreso_automatico: str = ""
+    # SI LA SIERRA DE LA ORDEN ABIERTA YA TIENE TODOS LOS DIENTES TOCADOS. Con esto puesto
+    # el programa FRENA: deja de anotar y la pantalla cambia el boton grande por VOLVER A
+    # LA ORDEN. Sin esto, el operario seguia pasando dientes y el programa los tiraba.
+    # Medido replicando el camino del bucle con una sierra de 3 dientes y 6 fotos reales
+    # del taller: 3 quedaron anotados, los otros 3 se perdieron sin que nada los anotara
+    # --anotar() devuelve None con la sierra completa-- y el .json se reescribio igual las
+    # 3 veces. El cartel decia "SIERRA COMPLETA" y desaparecia a los pocos segundos,
+    # asi que el que no lo vio paso media sierra contra un programa que no anotaba nada.
+    sierra_completa: bool = False
+    # SI LA PANTALLA ESTA MOSTRANDO UN VEREDICTO QUE SE PUEDA CRITICAR. Lo pone run_live
+    # con la MISMA funcion que arma la critica (_resultado_del_diente), no con una regla
+    # parecida escrita aca: si el boton apareciera cuando esa funcion no tiene nada que
+    # decir, el operario apretaria CRITICAR y no habria veredicto que contradecir.
+    # En blanco --ESPERANDO, ENFOCANDO, SIN MODELO, SIN MEMORIA-- el boton no se dibuja:
+    # un boton para discutir con quien no dijo nada no tiene con que llenar la critica.
+    se_puede_criticar: bool = False
 
 
 @dataclass
@@ -583,6 +599,56 @@ _ALTO_FIJO_SIMPLE = (
     _ALTO_CABECERA + 3 * _MARGEN_SIMPLE + _ALTO_RESULTADO + _ALTO_BOTONES
 )
 
+# EL CARTEL VERDE DEL TALLER: con que cuerpo se escribe y cuanto aire lleva a los costados.
+# Estaban sueltos adentro de componer_simple, y ahora los necesita tambien
+# cartel_que_entra(), que es quien decide si un cartel se va a poder leer: los dos tienen
+# que mirar el mismo numero o uno arma carteles que el otro corta.
+_CUERPO_CARTEL = 22
+_AIRE_CARTEL = 18
+# El cartel va CENTRADO, asi que lo que no entra se corta por los DOS lados. Lo que entra
+# es el ancho del lienzo menos el aire del recuadro.
+_TOPE_CARTEL = ANCHO_LIENZO - 2 * _AIRE_CARTEL
+
+
+def cartel_que_entra(partes) -> str:
+    """Junta las partes del cartel con " - " y suelta las de ATRAS que no entren.
+
+    POR QUE HACE FALTA: el numero de orden lo teclea el operario --el formulario le deja
+    escribir 40 letras-- y el nombre del informe sale de ese numero, asi que un cartel que
+    nombra el archivo puede no entrar. Medido con tipografia.medir en cuerpo 22 negrita,
+    sobre el cartel de la sierra terminada, contra los 1244 px que entran:
+
+        numero de  7 letras (el del taller)   SIERRA n COMPLETA ......  844 px   entra
+                                              ORDEN COMPLETA .........  801 px   entra
+        numero de 39 letras                   SIERRA n COMPLETA ...... 1210 px   entra
+        numero de 40 letras                   SIERRA n COMPLETA ...... 1633 px   NO entra
+                                              ORDEN COMPLETA ......... 1590 px   NO entra
+
+    (las tres partes puestas: la cabeza, SIN FOTO DE PRUEBA y el nombre del informe)
+
+    Lo que no entra, CENTRADO, se corta por los dos lados: no se lee NADA, ni la parte que
+    si entraba. Por eso las partes van en orden de importancia y lo que se suelta es lo de
+    atras: que la sierra termino y que falta la foto de prueba son cosas que el operario
+    tiene que hacer, y donde quedo el informe esta en el registro y en la pantalla de la
+    orden.
+
+    LA PRIMERA NO SE SUELTA NUNCA, ni aunque sola no entre: un cartel cortado todavia se
+    lee a medias, y uno vacio deja la pantalla sin decir nada. El que arma el cartel pone
+    adelante lo que el operario tiene que saber.
+
+    Las partes vacias se saltean, asi que el llamador puede pasar "" y no armar la lista a
+    mano.
+    """
+    utiles = [str(parte).strip() for parte in partes if str(parte).strip()]
+    if not utiles:
+        return ""
+    while len(utiles) > 1:
+        texto = " - ".join(utiles)
+        if tipografia.medir(texto, _CUERPO_CARTEL, negrita=True)[0] <= _TOPE_CARTEL:
+            return texto
+        utiles.pop()
+    return utiles[0]
+
 # Por debajo de esto los recuadros no muestran nada util: antes que seguir achicandolos
 # --o peor, achicar el cartel de resultado y los botones, que es lo que hay que leer y
 # apretar-- la pantalla se queda en este piso aunque el monitor sea mas chico.
@@ -776,6 +842,37 @@ def estado_resultado(
     if valor >= umbral:
         return "APROBADO", detalle, _VERDE_OK, True
     return "DESAPROBADO", detalle, _ROJO_NO, False
+
+
+# LOS CARTELES CON LOS QUE LA PANTALLA NO ESTA DICIENDO EN QUE QUEDO LA PIEZA. Son los
+# estados de "todavia no" --ESPERANDO, ENFOCANDO-- y los tres en los que el programa dice
+# con todas las letras que no puede opinar: no hay modelo, no hay fotos guardadas, o las
+# hay pero no alcanzan o quedaron parejas. Estan juntos aca porque hay una pregunta que se
+# hace desde afuera --si hay veredicto que criticar-- y la respuesta tiene que salir de las
+# mismas palabras que la pantalla esta mostrando, no de una regla parecida escrita en otro
+# modulo que se desincronice en el primer cartel nuevo.
+_CARTELES_SIN_VEREDICTO = frozenset({
+    "ESPERANDO", "ENFOCANDO", "SIN MODELO", "SIN MEMORIA", "NO ESTOY SEGURO",
+    "FALTAN FOTOS",
+})
+
+
+def cartel_del_veredicto(estado: EstadoRevision, cfg: AppConfig) -> Optional[str]:
+    """La palabra grande de la pantalla, SI es un veredicto. None si no lo es.
+
+    None quiere decir que la pantalla no esta diciendo en que quedo la pieza, y entonces no
+    hay nada que contradecir: eso es lo que decide que el boton CRITICAR no este.
+
+    ESTA PREGUNTA NO SE PUEDE CONTESTAR MIRANDO SOLO LOS DIENTES. El cartel se decide por
+    orden de prioridad --primero el foco, despues "esperando", recien ahi los dientes-- asi
+    que un diente con veredicto adentro de estado.dientes no significa que la pantalla lo
+    este mostrando. Medido dibujando la pantalla en vivo con un diente ya juzgado
+    (Dientes_rotos al 76%) y la nitidez sin medir: el cartel decia ESPERANDO - apriete
+    REVISAR, y el boton de criticar estaba igual. La critica habria quedado anotada contra
+    un veredicto que el operario no vio en ninguna parte.
+    """
+    titulo, _detalle, _color, _aprobado = estado_resultado(estado, cfg)
+    return None if titulo in _CARTELES_SIN_VEREDICTO else titulo
 
 
 def _resultado_de_un_diente(
@@ -984,8 +1081,51 @@ def _boton_a_la_izquierda(
         return tope
     rect = _boton_lindo(img, x, y1, y2, texto, color)
     botones[clave] = rect
-    etiquetas.append((texto, rect, color))
+    etiquetas.append((texto, rect, color, 21))
     return x
+
+
+def _boton_criticar(
+    img: np.ndarray, x: int, y1: int, y2: int, x_salir: int,
+    botones: dict[str, Rect], etiquetas: list,
+) -> None:
+    """Pone CRITICAR a la derecha de lo ultimo que se dibujo, si entra sin echar a nadie.
+
+    POR QUE RESERVA EL LUGAR DE CONCEPTOS. Los botones de la derecha piden lugar DESPUES
+    que los de la izquierda, asi que uno de la izquierda que se estire hasta alla los deja
+    afuera sin que nada lo avise. Y a dos de los cuatro conceptos del taller SOLO se llega
+    por ese panel --las teclas rapidas alcanzan al primer concepto sano y al primero de
+    defecto-- asi que perderlo cuesta mas que perder este boton, que tiene su tecla.
+    Por eso el tope no es donde arranca SALIR: es donde arranca SALIR menos lo que mide
+    CONCEPTOS, medido con la misma tipografia y no con un numero escrito a mano.
+
+    DONDE ENTRA Y DONDE NO, medido componiendo esta pantalla con ANCHO_LIENZO=1280, las
+    dos listas de conceptos y las dos versiones de Pillow que hay en la casa (12.2.0 en el
+    .venv de los tests y 13.0.0 en el .venv-taller, que es la que va adentro del .exe; las
+    dos miden igual):
+
+        CRITICAR en cuerpo 21 ocupa 140 px (96 de texto + 2 x 22 de relleno)
+        el tope para este boton queda en x=967: SALIR arranca en 1158 y CONCEPTOS pide 167
+
+        en vivo, sin orden ......... la izquierda termina en 162, entra en 174-314
+        en vivo, con orden ......... termina en 386 (REVISAR + ANOTAR), entra en 398-538
+        en vivo, sierra completa ... termina en 448 (VOLVER + REVISAR), entra en 460-600
+        congelada, config .......... termina en 646 (OTRA PIEZA + 2 GUARDAR), entra 658-798
+        congelada, taller .......... termina en 866, pediria hasta 1018: NO ENTRA
+
+    O sea que en la pantalla congelada del taller no se dibuja, igual que ya pasa con
+    ORDENES: ahi el camino es la tecla, que queda escrita en el renglon de ayuda --medido,
+    "teclas:  o ordenes   k criticar" ocupa 184 px de los 260 que hay-- y la pantalla en
+    vivo, que es donde el programa anota los dientes solo, si tiene el boton.
+    """
+    ancho_c, _ = tipografia.medir("CRITICAR", 21, negrita=True)
+    ancho_conceptos, _ = tipografia.medir("CONCEPTOS", 21, negrita=True)
+    tope = x_salir - 12 - ancho_conceptos - 2 * _RELLENO_BOTON
+    if x + ancho_c + 2 * _RELLENO_BOTON > tope - 12:
+        return
+    rect = _boton_lindo(img, x, y1, y2, "CRITICAR", _AMBAR)
+    botones["criticar"] = rect
+    etiquetas.append(("CRITICAR", rect, _AMBAR, 21))
 
 
 def _boton_lindo(
@@ -1246,7 +1386,12 @@ def componer_simple(
     y1 = alto_total - alto_botones + 14
     y2 = y1 + 48
     botones: dict[str, Rect] = {}
-    etiquetas: list[tuple[str, Rect, tuple]] = []
+    # EL TAMANO DEL TEXTO VIAJA EN LA ETIQUETA. Antes la pasada de texto lo adivinaba con
+    # `24 if texto_boton == "REVISAR" else 21`, atado al nombre del boton: con la sierra
+    # completa REVISAR pasa a cuerpo 21 y VOLVER A LA ORDEN a 24, y esa regla dibujaba los
+    # dos con el cuerpo del otro --el texto se salia de su recuadro-- porque el rectangulo
+    # ya estaba medido con el cuerpo de verdad.
+    etiquetas: list[tuple[str, Rect, tuple, int]] = []
     # SALIR manda a la derecha y se calcula ANTES que todo lo demas: con nombres de
     # concepto largos, los botones de guardar seguian creciendo y se metian abajo de SALIR.
     # Como boton_en() se queda con el primero que encuentra y los de guardar se insertan
@@ -1273,25 +1418,72 @@ def componer_simple(
                 continue
             rect = _boton_lindo(lienzo, x, y1, y2, texto_boton, color_boton)
             botones[clave] = rect
-            etiquetas.append((texto_boton, rect, color_boton))
+            etiquetas.append((texto_boton, rect, color_boton, 21))
+        # CRITICAR VA AL FINAL DE LOS DE GUARDAR, no antes: si no entrara uno de guardar
+        # por culpa de este, el operario no podria archivar la foto que esta mirando, y
+        # archivar es lo que le ensena al programa. Este, en cambio, tiene su tecla.
+        if estado.se_puede_criticar and botones:
+            _boton_criticar(
+                lienzo, max(r[2] for r in botones.values()) + 12, y1, y2, x_salir,
+                botones, etiquetas,
+            )
     else:
-        rect = _boton_lindo(lienzo, margen, y1, y2, "REVISAR", _AZUL, 24)
+        # LA SIERRA COMPLETA FRENA ESTA PANTALLA, y el boton de salir del freno va primero.
+        # Con todos los dientes tocados el programa dejo de anotar --mira la guarda de la
+        # captura automatica en run_live-- y lo unico que queda por hacer esta en la
+        # pantalla de la orden: pasar a la sierra siguiente, sacar el informe o cerrarla.
+        # Antes el camino eran tres teclas que solo decia un cartel que se borraba ('o',
+        # ENTER y 's'), asi que el operario que no lo leyo a tiempo se quedaba en una
+        # pantalla que parecia andar y no anotaba nada.
+        termino = bool(estado.sierra_completa and estado.orden_resumen)
+        x = margen
+        if termino:
+            rect_v = _boton_lindo(lienzo, x, y1, y2, "VOLVER A LA ORDEN", _AZUL, 24)
+            botones["volver_a_la_orden"] = rect_v
+            etiquetas.append(("VOLVER A LA ORDEN", rect_v, _AZUL, 24))
+            x = rect_v[2] + 12
+        # REVISAR SIGUE ESTANDO con la sierra completa --congelar no anota nada, y el
+        # operario puede querer archivar una foto mas para la memoria-- pero pasa a gris y
+        # a cuerpo chico: con dos botones azules pegados, el que apura la mano aprieta el
+        # que no era, y el que importa aca es el de volver.
+        #
+        # LOS DOS ENTRAN, medido con tipografia.medir y el ANCHO_LIENZO de verdad (1280):
+        # VOLVER A LA ORDEN ocupa 286 px en 24 negrita y REVISAR 132 px en 21, asi que la
+        # izquierda termina en x=448. SALIR arranca en x=1158 y los de la derecha piden
+        # lugar desde ahi: CONCEPTOS en x=979 y ORDENES en x=827. Sobran 379 px.
+        tamano_revisar = 21 if termino else 24
+        color_revisar = _SUPERFICIE if termino else _AZUL
+        rect = _boton_lindo(lienzo, x, y1, y2, "REVISAR", color_revisar, tamano_revisar)
         botones["revisar"] = rect
-        etiquetas.append(("REVISAR", rect, _AZUL))
+        etiquetas.append(("REVISAR", rect, color_revisar, tamano_revisar))
         # Con una orden abierta, el boton para anotar el diente a mano. Va en vivo y no
         # congelado porque es ahi donde el operario esta pasando la sierra: anotar es
         # decir "este ya lo mire", no archivar la foto.
-        if estado.orden_resumen:
+        #
+        # Y NO VA CON LA SIERRA COMPLETA: ahi anotar a mano no puede anotar nada --anotar()
+        # devuelve None-- y un boton que no puede hacer su trabajo es lo mismo que un boton
+        # que no hace nada. Lo unico que dejaba era el cartel de las tres teclas.
+        if estado.orden_resumen and not termino:
             x = rect[2] + 12
             ancho_a, _ = tipografia.medir("ANOTAR DIENTE", 21, negrita=True)
             if x + ancho_a + 2 * _RELLENO_BOTON < x_salir - 12:
                 rect_a = _boton_lindo(lienzo, x, y1, y2, "ANOTAR DIENTE", _VERDE_OK)
                 botones["anotar"] = rect_a
-                etiquetas.append(("ANOTAR DIENTE", rect_a, _VERDE_OK))
+                etiquetas.append(("ANOTAR DIENTE", rect_a, _VERDE_OK, 21))
+        # CRITICAR EL VEREDICTO QUE ESTA EN PANTALLA. Va aca, en la pantalla en vivo, que es
+        # donde el programa anota los dientes solo: el operario pasa la sierra, lee
+        # "DIENTE 9: Dientes_rotos" y si eso esta mal este es el boton. Tambien esta con la
+        # sierra completa --el ultimo diente anotado sigue siendo criticable-- y con la
+        # imagen congelada, mas arriba.
+        if estado.se_puede_criticar:
+            _boton_criticar(
+                lienzo, max(r[2] for r in botones.values()) + 12, y1, y2, x_salir,
+                botones, etiquetas,
+            )
 
     rect_salir = _boton_lindo(lienzo, x_salir, y1, y2, "SALIR", _SUPERFICIE)
     botones["salir"] = rect_salir
-    etiquetas.append(("SALIR", rect_salir, _SUPERFICIE))
+    etiquetas.append(("SALIR", rect_salir, _SUPERFICIE, 21))
 
     # Los de la derecha se van acomodando hacia la izquierda y se saltean si no entran:
     # ninguno puede montarse sobre los de guardar, que son los que deciden si una sierra
@@ -1347,11 +1539,13 @@ def componer_simple(
 
     rect_mensaje = None
     if estado.mensaje:
-        ancho_m, alto_m = tipografia.medir(estado.mensaje, 22, negrita=True)
+        ancho_m, alto_m = tipografia.medir(estado.mensaje, _CUERPO_CARTEL, negrita=True)
         x_m = (ANCHO_LIENZO - ancho_m) // 2
         y_m = y_panel + alto_panel - alto_m - 30
-        _rect_redondeado(lienzo, (x_m - 18, y_m - 10), (x_m + ancho_m + 18, y_m + alto_m + 12),
-                         _VERDE_OK, 12, -1)
+        _rect_redondeado(
+            lienzo, (x_m - _AIRE_CARTEL, y_m - 10),
+            (x_m + ancho_m + _AIRE_CARTEL, y_m + alto_m + 12), _VERDE_OK, 12, -1,
+        )
         rect_mensaje = (x_m, y_m)
 
     # ---------------- texto, todo de una pasada ----------------
@@ -1405,13 +1599,21 @@ def componer_simple(
         # ULTIMO, que es el modelo: es el unico de los tres que no es un camino unico --la
         # foto de modelo tambien se elige desde el config-- y de los otros dos depende poder
         # guardar una foto y poder abrir una orden.
+        # CRITICAR ENTRA EN ESTA LISTA ANTES QUE EL MODELO Y DESPUES DE LAS ORDENES. Es un
+        # camino unico igual que los dos primeros --no hay otra forma de contradecir un
+        # veredicto-- pero de los otros dos depende poder archivar una foto y poder abrir
+        # una orden, que son el trabajo del dia. Y solo se nombra cuando hay veredicto que
+        # criticar: nombrar la tecla cuando no hay nada que contradecir seria prometer una
+        # pantalla que no se va a abrir.
         faltan = [
             (tecla, nombre)
             for clave, tecla, nombre in (("conceptos", "c", "conceptos"),
                                          ("ordenes", "o", "ordenes"),
+                                         ("criticar", "k", "criticar"),
                                          ("modelo", "m", "modelo"))
-            if clave not in botones and (clave != "modelo"
-                                         or estado.posicion_referencia[1] > 1)
+            if clave not in botones
+            and (clave != "modelo" or estado.posicion_referencia[1] > 1)
+            and (clave != "criticar" or estado.se_puede_criticar)
         ]
         while faltan:
             ayuda = "teclas:  " + "   ".join(f"{t} {n}" for t, n in faltan)
@@ -1455,8 +1657,7 @@ def componer_simple(
         for texto_d, posicion_d, color_d, tamano_d, negrita_d in etiquetas_diente:
             pincel.texto(texto_d, posicion_d, color_d, tamano_d, negrita_d)
 
-        for texto_boton, rect, color_boton in etiquetas:
-            tamano = 24 if texto_boton == "REVISAR" else 21
+        for texto_boton, rect, color_boton, tamano in etiquetas:
             ancho_b, alto_b = tipografia.medir(texto_boton, tamano, negrita=True)
             pincel.texto(
                 texto_boton,
@@ -1466,6 +1667,6 @@ def componer_simple(
             )
 
         if rect_mensaje is not None and estado.mensaje:
-            pincel.texto(estado.mensaje, rect_mensaje, _TEXTO, 22, True)
+            pincel.texto(estado.mensaje, rect_mensaje, _TEXTO, _CUERPO_CARTEL, True)
 
     return Pantalla(imagen=lienzo, botones=botones)
